@@ -16,6 +16,7 @@ import numpy as np
 import pixelator_core
 import pyarrow as pa
 
+from pixelator.common.duckdb_utils import quote_identifier
 from pixelator.pna.utils.two_bit_encoding import unpack_2bits
 
 _COUNT_COLUMNS = ("read_count", "uei_count", "corrected_read_count")
@@ -223,9 +224,9 @@ def write_collapsed_edges(
         "umi2": "COALESCE(r2.corrected, e.umi2)",
     }
     select_sql = ", ".join(
-        f"SUM(e.{column}) AS {column}"
+        f"SUM(e.{quote_identifier(column)}) AS {quote_identifier(column)}"
         if column in _COUNT_COLUMNS
-        else f"{renamed.get(column, f'e.{column}')} AS {column}"
+        else f"{renamed.get(column, f'e.{quote_identifier(column)}')} AS {quote_identifier(column)}"
         for column in columns
     )
     order_by = ", ".join(column for column in _SORT_COLUMNS if column in columns)
