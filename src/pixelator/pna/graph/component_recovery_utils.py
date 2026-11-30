@@ -19,7 +19,11 @@ import xxhash
 from pixelator_core import PyGraphProperties
 
 from pixelator.common.annotate.cell_calling import find_component_size_limits
-from pixelator.common.duckdb_utils import connect_duckdb
+from pixelator.common.duckdb_utils import (
+    connect_duckdb,
+    quote_identifier,
+    quote_literal,
+)
 from pixelator.common.exceptions import PixelatorBaseException
 from pixelator.pna.graph.constants import (
     DEFAULT_WORKING_DIR,
@@ -43,6 +47,19 @@ def has_uei_count(con, relation: str) -> bool:
 def n_molecules_sql(has_uei_count: bool) -> str:
     """SQL expression for molecule count; defaults to edge count when absent."""
     return "SUM(uei_count)" if has_uei_count else "COUNT(*)"
+
+
+def _union_all_parquet_sql(
+    paths: typing.Sequence[Path], param_prefix: str
+) -> tuple[str, dict[str, str]]:
+    """Build ``SELECT * FROM read_parquet($...) UNION ALL ...`` with bound paths.
+
+    Returns:
+        The SQL text and the named parameters that hold the paths.
+    """
+    params = {f"{param_prefix}_{i}": str(path) for i, path in enumerate(paths)}
+    sql = " UNION ALL ".join(f"SELECT * FROM read_parquet(${name})" for name in params)
+    return sql, params
 
 
 class ConnectedComponentException(PixelatorBaseException):
@@ -148,14 +165,17 @@ def name_components_with_umi_hashes_from_parquet(
     """Rewrite component ids to deterministic UMI-based hashes and write parquet."""
     output_path = working_dir / "edgelist_with_hashed_components.parquet"
     with connect_duckdb() as con:
-        component_rows = con.execute(f"""
+        component_rows = con.execute(
+            """
             SELECT
                 component,
                 LIST(DISTINCT umi1) AS umi1_values,
                 LIST(DISTINCT umi2) AS umi2_values
-            FROM parquet_scan('{str(input_edgelist_path)}')
+            FROM read_parquet($input)
             GROUP BY component
-        """).fetchall()
+            """,
+            {"input": str(input_edgelist_path)},
+        ).fetchall()
 
         component_hashes = [
             (component, hash_component(set(umi1_values + umi2_values)))
@@ -169,15 +189,18 @@ def name_components_with_umi_hashes_from_parquet(
                 orient="row",
             ).to_arrow(),
         )
-        con.execute(f"""
+        con.execute(
+            f"""
             COPY (
                 SELECT
                     e.* EXCLUDE (component),
                     c.component_hash AS component
-                FROM parquet_scan('{str(input_edgelist_path)}') e
+                FROM read_parquet($input) e
                 JOIN component_hashes c ON e.component = c.component
-            ) TO '{str(output_path)}' (FORMAT PARQUET)
-        """)
+            ) TO {quote_literal(output_path)} (FORMAT PARQUET)
+            """,
+            {"input": str(input_edgelist_path)},
+        )
     return output_path
 
 
@@ -208,9 +231,7 @@ def get_count_statistics(edgelist_path: Path) -> dict:
         number of reads in the edgelist. - 'n_molecules': Total number of molecules in the edgelist.
     """
     with connect_duckdb() as con:
-        con.execute(
-            f"CREATE VIEW edgelist AS SELECT * FROM parquet_scan('{str(edgelist_path)}')"
-        )
+        con.read_parquet(str(edgelist_path)).create_view("edgelist")
         n_molecules_expr = n_molecules_sql(has_uei_count(con, "edgelist"))
         n_edges, n_reads, n_molecules, n_umi = con.execute(f"""
             SELECT
@@ -263,7 +284,9 @@ def write_hive_partitioned_edgelist_without_out_of_size_bound_components(
     max_sz = int(max_component_size_to_prune)
     logger.debug("Filtering out components outside size bounds from edge list")
     with connect_duckdb(working_dir / "temp_hivepartition.duckdb") as conn:
-        conn.execute(f"""
+        input_params = {"input": str(input_edgelist_path)}
+        conn.execute(
+            """
             CREATE TEMP TABLE component_counts AS
                 SELECT
                     component,
@@ -272,23 +295,31 @@ def write_hive_partitioned_edgelist_without_out_of_size_bound_components(
                         AS UINT32
                     ) AS n_umi,
                     CAST(COUNT(*) AS UINT32) AS n_edges
-                FROM parquet_scan('{str(input_edgelist_path)}')
-                GROUP BY component;
-
+                FROM read_parquet($input)
+                GROUP BY component
+            """,
+            input_params,
+        )
+        conn.execute(f"""
             CREATE TABLE discarded_components AS
                 SELECT component, n_umi, n_edges
                 FROM component_counts
-                WHERE n_umi < {min_sz} OR n_umi > {max_sz};
-
+                WHERE n_umi < {min_sz} OR n_umi > {max_sz}
+        """)
+        conn.execute(
+            f"""
             CREATE TABLE edgelist AS
                 SELECT e.*
-                FROM parquet_scan('{str(input_edgelist_path)}') e
+                FROM read_parquet($input) e
                 JOIN component_counts c ON e.component = c.component
                 WHERE c.n_umi >= {min_sz} AND c.n_umi <= {max_sz}
-                ORDER BY e.component;
-
-            COPY edgelist TO '{str(hive_partitioned_edgelist_path)}'
-            (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE);
+                ORDER BY e.component
+            """,
+            input_params,
+        )
+        conn.execute(f"""
+            COPY edgelist TO {quote_literal(hive_partitioned_edgelist_path)}
+            (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)
         """)
         discard_sizes = conn.execute("SELECT * FROM discarded_components").pl()
     return hive_partitioned_edgelist_path, discard_sizes
@@ -314,9 +345,7 @@ def find_clashing_umis(
         component statistics.
     """
     with connect_duckdb() as con:
-        con.execute(
-            f"CREATE VIEW edgelist AS SELECT * FROM parquet_scan('{str(input_file)}')"
-        )
+        con.read_parquet(str(input_file)).create_view("edgelist")
 
         umi1_clashes = con.execute("""
             SELECT umi1 AS umi
@@ -370,11 +399,12 @@ def remove_umis(
     target_path = working_dir / "no_clash_edgelist.parquet"
     excluded = ", ".join(f"'{column}'" for column in _DROPPED_INPUT_COLUMNS)
     with connect_duckdb() as con:
+        con.read_parquet(str(input_edgelist_path)).create_view("input_edgelist")
         # Unlike EXCLUDE, a COLUMNS lambda does not fail on missing columns.
         con.execute(f"""
             CREATE VIEW edgelist AS
             SELECT COLUMNS(c -> c NOT IN ({excluded}))
-            FROM parquet_scan('{str(input_edgelist_path)}')
+            FROM input_edgelist
         """)
         umis_to_remove_df = umis_to_remove.to_frame()
         con.execute("""
@@ -385,7 +415,7 @@ def remove_umis(
         """)
 
         con.execute(
-            f"COPY (SELECT * FROM filtered_edgelist) TO '{str(target_path)}' (FORMAT PARQUET)"
+            f"COPY (SELECT * FROM filtered_edgelist) TO {quote_literal(target_path)} (FORMAT PARQUET)"
         )
     return target_path
 
@@ -449,14 +479,12 @@ def filter_edgelist_by_read_count(
     """
     filtered_edgelist_path = working_dir / "filtered_edgelist.parquet"
     with connect_duckdb() as con:
-        con.execute(
-            f"CREATE VIEW edgelist AS SELECT * FROM parquet_scan('{str(input_edgelist_path)}')"
-        )
+        con.read_parquet(str(input_edgelist_path)).create_view("edgelist")
         con.execute(
             f"CREATE VIEW filtered_edgelist AS SELECT * FROM edgelist WHERE read_count >= {min_read_count}"
         )
         con.execute(
-            f"COPY (SELECT * FROM filtered_edgelist) TO '{str(filtered_edgelist_path)}' (FORMAT PARQUET)"
+            f"COPY (SELECT * FROM filtered_edgelist) TO {quote_literal(filtered_edgelist_path)} (FORMAT PARQUET)"
         )
 
     filtered_stats = get_count_statistics(filtered_edgelist_path)
@@ -489,21 +517,26 @@ def save_new_working_edgelist(
         ``n_remaining_edges``.
     """
     output_path = working_dir / "working_edgelist_with_new_assignments.parquet"
-    w = str(input_working_edgelist_path)
-    a = str(new_assignments_path)
     with connect_duckdb() as con:
-        c1 = component_column_name + "_1"
-        c2 = component_column_name + "_2"
-        con.execute(f"""
+        component_column = quote_identifier(component_column_name)
+        c1 = quote_identifier(component_column_name + "_1")
+        c2 = quote_identifier(component_column_name + "_2")
+        con.execute(
+            f"""
             CREATE OR REPLACE TEMP TABLE working_view AS
             SELECT
                 e.*,
-                a1.{component_column_name} AS {c1},
-                a2.{component_column_name} AS {c2}
-            FROM read_parquet('{w}') e
-            JOIN read_parquet('{a}') a1 ON e.umi1 = a1.umi
-            JOIN read_parquet('{a}') a2 ON e.umi2 = a2.umi
-        """)
+                a1.{component_column} AS {c1},
+                a2.{component_column} AS {c2}
+            FROM read_parquet($working) e
+            JOIN read_parquet($assignments) a1 ON e.umi1 = a1.umi
+            JOIN read_parquet($assignments) a2 ON e.umi2 = a2.umi
+            """,
+            {
+                "working": str(input_working_edgelist_path),
+                "assignments": str(new_assignments_path),
+            },
+        )
 
         stats = con.execute(f"""
         SELECT
@@ -520,10 +553,10 @@ def save_new_working_edgelist(
         COPY (
             SELECT
                 * EXCLUDE ({c1}, {c2}),
-                {c1} AS {component_column_name}
+                {c1} AS {component_column}
             FROM working_view
             WHERE {c1} = {c2}
-        ) TO '{str(output_path)}' (FORMAT PARQUET)
+        ) TO {quote_literal(output_path)} (FORMAT PARQUET)
         """)
 
     return output_path, {
@@ -548,16 +581,19 @@ def create_component_size_data_frame(
         of distinct UMIs in that component (counting both ``umi1`` and ``umi2``).
     """
     with connect_duckdb() as con:
-        component_sizes = con.execute(f"""
+        component_sizes = con.execute(
+            """
             SELECT
                 component,
                 CAST(
                     COUNT(DISTINCT umi1) + COUNT(DISTINCT umi2)
                     AS UINT32
                 ) AS n_umi
-            FROM parquet_scan('{str(input_edgelist_path)}')
+            FROM read_parquet($input)
             GROUP BY component
-        """).pl()
+            """,
+            {"input": str(input_edgelist_path)},
+        ).pl()
     return component_sizes
 
 
@@ -685,14 +721,17 @@ def filter_connected_components_by_size(
             "passing_components",
             passing_components.to_frame().to_arrow(),
         )
-        con.execute(f"""
+        con.execute(
+            f"""
             COPY (
                 SELECT e.*
-                FROM parquet_scan('{str(input_edgelist_path)}') e
+                FROM read_parquet($input) e
                 JOIN passing_components p
                 ON e.component = p.component
-            ) TO '{str(filtered_edgelist_path)}' (FORMAT PARQUET)
-        """)
+            ) TO {quote_literal(filtered_edgelist_path)} (FORMAT PARQUET)
+            """,
+            {"input": str(input_edgelist_path)},
+        )
 
     return filtered_edgelist_path, component_stats
 
@@ -796,15 +835,19 @@ def peel_core1_nodes(
 
     with connect_duckdb() as con:
         for i in iteration_range:
-            con.execute(f"""
+            current_params = {"current": str(current_path)}
+            con.execute(
+                """
                 CREATE OR REPLACE TEMP TABLE umi_degree AS
                 SELECT umi, SUM(degree) AS degree FROM (
-                    SELECT umi1 AS umi, COUNT(*) AS degree FROM parquet_scan('{current_path}') GROUP BY umi1
+                    SELECT umi1 AS umi, COUNT(*) AS degree FROM read_parquet($current) GROUP BY umi1
                     UNION ALL
-                    SELECT umi2 AS umi, COUNT(*) AS degree FROM parquet_scan('{current_path}') GROUP BY umi2
+                    SELECT umi2 AS umi, COUNT(*) AS degree FROM read_parquet($current) GROUP BY umi2
                 )
                 GROUP BY umi
-            """)
+                """,
+                current_params,
+            )
             n_degree1 = con.execute(
                 "SELECT COUNT(*) FROM umi_degree WHERE degree = 1"
             ).fetchone()[0]  # type: ignore[index]
@@ -819,20 +862,26 @@ def peel_core1_nodes(
 
             iter_kept_path = working_dir / f"core1_peel_kept_iter_{i}.parquet"
             iter_discard_path = working_dir / f"core1_peel_discard_iter_{i}.parquet"
-            con.execute(f"""
+            con.execute(
+                f"""
                 COPY (
-                    SELECT * FROM parquet_scan('{current_path}')
+                    SELECT * FROM read_parquet($current)
                     WHERE umi1 IN (SELECT umi FROM degree1_umis)
                        OR umi2 IN (SELECT umi FROM degree1_umis)
-                ) TO '{iter_discard_path}' (FORMAT PARQUET);
-            """)
-            con.execute(f"""
+                ) TO {quote_literal(iter_discard_path)} (FORMAT PARQUET);
+                """,
+                current_params,
+            )
+            con.execute(
+                f"""
                 COPY (
-                    SELECT * FROM parquet_scan('{current_path}')
+                    SELECT * FROM read_parquet($current)
                     WHERE umi1 NOT IN (SELECT umi FROM degree1_umis)
                       AND umi2 NOT IN (SELECT umi FROM degree1_umis)
-                ) TO '{iter_kept_path}' (FORMAT PARQUET);
-            """)
+                ) TO {quote_literal(iter_kept_path)} (FORMAT PARQUET);
+                """,
+                current_params,
+            )
 
             discard_chunks.append(iter_discard_path)
             if previous_intermediate_path is not None:
@@ -842,23 +891,27 @@ def peel_core1_nodes(
 
         discard_path = working_dir / "core1_discard_pile.parquet"
         if discard_chunks:
-            union_sql = " UNION ALL ".join(
-                f"SELECT * FROM parquet_scan('{p}')" for p in discard_chunks
+            union_sql, union_params = _union_all_parquet_sql(discard_chunks, "chunk")
+            con.execute(
+                f"COPY ({union_sql}) TO {quote_literal(discard_path)} (FORMAT PARQUET);",
+                union_params,
             )
-            con.execute(f"COPY ({union_sql}) TO '{discard_path}' (FORMAT PARQUET);")
             for p in discard_chunks:
                 p.unlink(missing_ok=True)
         else:
-            con.execute(f"""
-                COPY (SELECT * FROM parquet_scan('{input_edgelist_path}') WHERE FALSE)
-                TO '{discard_path}' (FORMAT PARQUET);
-            """)
+            con.execute(
+                f"""
+                COPY (SELECT * FROM read_parquet($input) WHERE FALSE)
+                TO {quote_literal(discard_path)} (FORMAT PARQUET);
+                """,
+                {"input": str(input_edgelist_path)},
+            )
 
         n_discarded = con.execute(
-            f"SELECT COUNT(*) FROM parquet_scan('{discard_path}')"
+            "SELECT COUNT(*) FROM read_parquet(?)", [str(discard_path)]
         ).fetchone()[0]  # type: ignore[index]
         n_kept = con.execute(
-            f"SELECT COUNT(*) FROM parquet_scan('{current_path}')"
+            "SELECT COUNT(*) FROM read_parquet(?)", [str(current_path)]
         ).fetchone()[0]  # type: ignore[index]
 
     stats.core1_peel_iterations_run = iterations_run
@@ -903,12 +956,15 @@ def absorb_core1_layer(
 
     """
     with connect_duckdb() as con:
-        con.execute(f"""
+        con.execute(
+            """
             CREATE TEMP TABLE current_comps AS
-            SELECT umi1 AS umi, component FROM parquet_scan('{base_edgelist_path}')
+            SELECT umi1 AS umi, component FROM read_parquet($base)
             UNION
-            SELECT umi2 AS umi, component FROM parquet_scan('{base_edgelist_path}')
-        """)
+            SELECT umi2 AS umi, component FROM read_parquet($base)
+            """,
+            {"base": str(base_edgelist_path)},
+        )
 
         current_orphans_path = core1_discard_path
         labeled_chunks: list[Path] = []
@@ -919,7 +975,7 @@ def absorb_core1_layer(
 
         for i in itertools.count():
             n_orphans_remaining = con.execute(
-                f"SELECT COUNT(*) FROM parquet_scan('{current_orphans_path}')"
+                "SELECT COUNT(*) FROM read_parquet(?)", [str(current_orphans_path)]
             ).fetchone()[0]  # type: ignore[index]
             if n_orphans_remaining == 0:
                 break
@@ -931,7 +987,8 @@ def absorb_core1_layer(
             )
             iter_discarded_path = working_dir / f"core1_discarded_iter_{i}.parquet"
 
-            con.execute(f"""
+            con.execute(
+                """
                 CREATE OR REPLACE TEMP TABLE tmp_staged_orphans AS
                 SELECT
                     o.*,
@@ -946,10 +1003,12 @@ def absorb_core1_layer(
                           OR (m1.component IS NULL AND m2.component IS NOT NULL) THEN 'frontier'
                         ELSE 'conflict'
                     END AS edge_status
-                FROM parquet_scan('{current_orphans_path}') o
+                FROM read_parquet($orphans) o
                 LEFT JOIN current_comps m1 ON o.umi1 = m1.umi
                 LEFT JOIN current_comps m2 ON o.umi2 = m2.umi;
-            """)
+                """,
+                {"orphans": str(current_orphans_path)},
+            )
 
             con.execute("""
                 WITH fused_bridge_nodes AS (
@@ -979,27 +1038,27 @@ def absorb_core1_layer(
                     SELECT * EXCLUDE (comp1, comp2, edge_status)
                     FROM tmp_staged_orphans
                     WHERE edge_status IN ('labeled', 'frontier')
-                ) TO '{iter_labeled_path}' (FORMAT PARQUET);
+                ) TO {quote_literal(iter_labeled_path)} (FORMAT PARQUET);
             """)
             n_rescued = con.execute(
-                f"SELECT COUNT(*) FROM parquet_scan('{iter_labeled_path}')"
+                "SELECT COUNT(*) FROM read_parquet(?)", [str(iter_labeled_path)]
             ).fetchone()[0]  # type: ignore[index]
 
             con.execute(f"""
                 COPY (
                     SELECT * EXCLUDE (comp1, comp2, component, edge_status)
                     FROM tmp_staged_orphans WHERE edge_status IN ('conflict', 'fused')
-                ) TO '{iter_discarded_path}' (FORMAT PARQUET);
+                ) TO {quote_literal(iter_discarded_path)} (FORMAT PARQUET);
             """)
             n_discarded = con.execute(
-                f"SELECT COUNT(*) FROM parquet_scan('{iter_discarded_path}')"
+                "SELECT COUNT(*) FROM read_parquet(?)", [str(iter_discarded_path)]
             ).fetchone()[0]  # type: ignore[index]
 
             con.execute(f"""
                 COPY (
                     SELECT * EXCLUDE (comp1, comp2, component, edge_status)
                     FROM tmp_staged_orphans WHERE edge_status = 'orphan'
-                ) TO '{iter_still_orphaned_path}' (FORMAT PARQUET);
+                ) TO {quote_literal(iter_still_orphaned_path)} (FORMAT PARQUET);
             """)
 
             n_umis_absorbed = con.execute("""
@@ -1027,21 +1086,26 @@ def absorb_core1_layer(
                 break
 
         n_still_orphaned = con.execute(
-            f"SELECT COUNT(*) FROM parquet_scan('{current_orphans_path}')"
+            "SELECT COUNT(*) FROM read_parquet(?)", [str(current_orphans_path)]
         ).fetchone()[0]  # type: ignore[index]
 
         final_path = working_dir / "edgelist_with_core1_absorbed.parquet"
-        base_sql = f"SELECT * FROM parquet_scan('{base_edgelist_path}')"
+        base_sql = "SELECT * FROM read_parquet($base)"
+        full_params = {"base": str(base_edgelist_path)}
         if labeled_chunks:
-            chunks_union_sql = " UNION ALL ".join(
-                f"SELECT * FROM parquet_scan('{p}')" for p in labeled_chunks
+            chunks_union_sql, chunk_params = _union_all_parquet_sql(
+                labeled_chunks, "chunk"
             )
             full_sql = (
                 f"{base_sql} UNION ALL BY NAME SELECT * FROM ({chunks_union_sql})"
             )
+            full_params.update(chunk_params)
         else:
             full_sql = base_sql
-        con.execute(f"COPY ({full_sql}) TO '{final_path}' (FORMAT PARQUET);")
+        con.execute(
+            f"COPY ({full_sql}) TO {quote_literal(final_path)} (FORMAT PARQUET);",
+            full_params,
+        )
 
     stats.core1_absorption_iterations_run = iterations_run
     stats.core1_umis_absorbed_per_iteration = umis_absorbed_per_iteration

@@ -19,7 +19,7 @@ import polars as pl
 from graspologic_native import leiden
 from pixelator_core import run_hybrid_community_detection
 
-from pixelator.common.duckdb_utils import connect_duckdb
+from pixelator.common.duckdb_utils import connect_duckdb, quote_literal
 from pixelator.common.utils import get_process_pool_executor
 from pixelator.pna.cli.common import logger
 from pixelator.pna.graph.component_recovery_utils import (
@@ -292,10 +292,13 @@ def refine_component(
         the discarded components after refinement.
     """
     with connect_duckdb(config=duckdb_config) as con:
-        edgelist = con.execute(f"""
+        edgelist = con.execute(
+            """
             SELECT *
-            FROM read_parquet('{str(component_edgelists_path)}/component={component_id}', hive_partitioning = true)
-        """).pl()
+            FROM read_parquet($partition, hive_partitioning = true)
+            """,
+            {"partition": f"{str(component_edgelists_path)}/component={component_id}"},
+        ).pl()
         _, leiden_communities = leiden(
             edgelist.select(pl.col("umi1").cast(pl.Utf8), pl.col("umi2").cast(pl.Utf8))
             .with_columns(weight=pl.lit(1))
@@ -359,7 +362,7 @@ def refine_component(
         )
 
         con.execute(
-            f"COPY (SELECT * FROM edgelist ORDER BY component) TO '{str(component_edgelists_path)}' (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)"
+            f"COPY (SELECT * FROM edgelist ORDER BY component) TO {quote_literal(component_edgelists_path)} (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)"
         )
         shutil.rmtree(f"{str(component_edgelists_path)}/component={component_id}")
 
@@ -376,15 +379,18 @@ def get_component_sizes(
             format.
     """
     with connect_duckdb() as con:
-        component_sizes = con.execute(f"""
+        component_sizes = con.execute(
+            """
             SELECT component, COUNT(DISTINCT umi1) + COUNT(DISTINCT umi2) AS n_umi
             FROM read_parquet(
-                '{str(component_edgelists_path)}',
+                $edgelists,
                 hive_partitioning = true,
-                hive_types = {{'component': VARCHAR}}
+                hive_types = {'component': VARCHAR}
             )
             GROUP BY component
-        """).pl()
+            """,
+            {"edgelists": str(component_edgelists_path)},
+        ).pl()
     return component_sizes
 
 

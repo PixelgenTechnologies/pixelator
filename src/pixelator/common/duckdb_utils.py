@@ -7,7 +7,8 @@ fails when the ``.pxl`` file lives on a networked filesystem (e.g. Fusion/S3).
 
 ``quote_identifier`` and ``qualified_name`` quote dynamic SQL identifiers (such
 as table, schema, and column names read from a ``.pxl`` file) before they are
-interpolated into DuckDB queries.
+interpolated into DuckDB queries. ``quote_literal`` quotes string values, such
+as file paths, where DuckDB cannot bind them as parameters.
 
 Copyright © 2025 Pixelgen Technologies AB.
 """
@@ -40,6 +41,24 @@ def quote_identifier(name: str) -> str:
 def qualified_name(*parts: str) -> str:
     """Return ``parts`` (e.g. database, schema, table) as a quoted dotted name."""
     return ".".join(quote_identifier(part) for part in parts)
+
+
+def quote_literal(value: str | Path) -> str:
+    """Return ``value`` as a single-quoted DuckDB string literal.
+
+    Bind values as parameters wherever DuckDB allows it. Use this only where it
+    does not, such as a ``COPY ... TO`` target, an ``ATTACH`` path, or a ``SET``
+    value. In DuckDB's standard strings a single quote is escaped by doubling it
+    and backslashes are literal.
+
+    Raises:
+        ValueError: If ``value`` contains a NUL character, which DuckDB treats as
+            the end of the SQL text.
+    """
+    text = str(value)
+    if "\x00" in text:
+        raise ValueError(f"Invalid SQL string {text!r}: contains NUL.")
+    return "'" + text.replace("'", "''") + "'"
 
 
 def get_duckdb_temp_dir_from_env() -> Path | None:
