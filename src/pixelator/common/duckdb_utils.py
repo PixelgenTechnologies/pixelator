@@ -1,9 +1,13 @@
-"""Shared DuckDB connection helpers for Pixelator.
+"""Shared DuckDB connection and SQL identifier helpers for Pixelator.
 
-These helpers ensure DuckDB's spill (``temp_directory``) location is always set
-explicitly. DuckDB otherwise defaults the spill location to a directory next to
-the database file, which fails when the ``.pxl`` file lives on a networked
-filesystem (e.g. Fusion/S3).
+``connect_duckdb`` and ``resolve_duckdb_temp_dir`` ensure DuckDB's spill
+(``temp_directory``) location is always set explicitly. DuckDB otherwise
+defaults the spill location to a directory next to the database file, which
+fails when the ``.pxl`` file lives on a networked filesystem (e.g. Fusion/S3).
+
+``quote_identifier`` and ``qualified_name`` quote dynamic SQL identifiers (such
+as table, schema, and column names read from a ``.pxl`` file) before they are
+interpolated into DuckDB queries.
 
 Copyright © 2025 Pixelgen Technologies AB.
 """
