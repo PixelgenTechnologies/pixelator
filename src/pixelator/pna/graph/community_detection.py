@@ -19,7 +19,7 @@ import polars as pl
 from graspologic_native import leiden
 from pixelator_core import run_hybrid_community_detection
 
-from pixelator.common.duckdb_utils import connect_duckdb, quote_literal
+from pixelator.common.duckdb_utils import connect_duckdb, duckdb_escape_literal
 from pixelator.common.utils import get_process_pool_executor
 from pixelator.pna.cli.common import logger
 from pixelator.pna.graph.component_recovery_utils import (
@@ -362,7 +362,7 @@ def refine_component(
         )
 
         con.execute(
-            f"COPY (SELECT * FROM edgelist ORDER BY component) TO {quote_literal(component_edgelists_path)} (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)"
+            f"COPY (SELECT * FROM edgelist ORDER BY component) TO '{duckdb_escape_literal(component_edgelists_path)}' (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)"
         )
         shutil.rmtree(f"{str(component_edgelists_path)}/component={component_id}")
 

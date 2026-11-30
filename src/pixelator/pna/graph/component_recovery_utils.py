@@ -21,8 +21,8 @@ from pixelator_core import PyGraphProperties
 from pixelator.common.annotate.cell_calling import find_component_size_limits
 from pixelator.common.duckdb_utils import (
     connect_duckdb,
+    duckdb_escape_literal,
     quote_identifier,
-    quote_literal,
 )
 from pixelator.common.exceptions import PixelatorBaseException
 from pixelator.pna.graph.constants import (
@@ -197,7 +197,7 @@ def name_components_with_umi_hashes_from_parquet(
                     c.component_hash AS component
                 FROM read_parquet($input) e
                 JOIN component_hashes c ON e.component = c.component
-            ) TO {quote_literal(output_path)} (FORMAT PARQUET)
+            ) TO '{duckdb_escape_literal(output_path)}' (FORMAT PARQUET)
             """,
             {"input": str(input_edgelist_path)},
         )
@@ -318,7 +318,7 @@ def write_hive_partitioned_edgelist_without_out_of_size_bound_components(
             input_params,
         )
         conn.execute(f"""
-            COPY edgelist TO {quote_literal(hive_partitioned_edgelist_path)}
+            COPY edgelist TO '{duckdb_escape_literal(hive_partitioned_edgelist_path)}'
             (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)
         """)
         discard_sizes = conn.execute("SELECT * FROM discarded_components").pl()
@@ -415,7 +415,7 @@ def remove_umis(
         """)
 
         con.execute(
-            f"COPY (SELECT * FROM filtered_edgelist) TO {quote_literal(target_path)} (FORMAT PARQUET)"
+            f"COPY (SELECT * FROM filtered_edgelist) TO '{duckdb_escape_literal(target_path)}' (FORMAT PARQUET)"
         )
     return target_path
 
@@ -484,7 +484,7 @@ def filter_edgelist_by_read_count(
             f"CREATE VIEW filtered_edgelist AS SELECT * FROM edgelist WHERE read_count >= {min_read_count}"
         )
         con.execute(
-            f"COPY (SELECT * FROM filtered_edgelist) TO {quote_literal(filtered_edgelist_path)} (FORMAT PARQUET)"
+            f"COPY (SELECT * FROM filtered_edgelist) TO '{duckdb_escape_literal(filtered_edgelist_path)}' (FORMAT PARQUET)"
         )
 
     filtered_stats = get_count_statistics(filtered_edgelist_path)
@@ -556,7 +556,7 @@ def save_new_working_edgelist(
                 {c1} AS {component_column}
             FROM working_view
             WHERE {c1} = {c2}
-        ) TO {quote_literal(output_path)} (FORMAT PARQUET)
+        ) TO '{duckdb_escape_literal(output_path)}' (FORMAT PARQUET)
         """)
 
     return output_path, {
@@ -728,7 +728,7 @@ def filter_connected_components_by_size(
                 FROM read_parquet($input) e
                 JOIN passing_components p
                 ON e.component = p.component
-            ) TO {quote_literal(filtered_edgelist_path)} (FORMAT PARQUET)
+            ) TO '{duckdb_escape_literal(filtered_edgelist_path)}' (FORMAT PARQUET)
             """,
             {"input": str(input_edgelist_path)},
         )
@@ -868,7 +868,7 @@ def peel_core1_nodes(
                     SELECT * FROM read_parquet($current)
                     WHERE umi1 IN (SELECT umi FROM degree1_umis)
                        OR umi2 IN (SELECT umi FROM degree1_umis)
-                ) TO {quote_literal(iter_discard_path)} (FORMAT PARQUET);
+                ) TO '{duckdb_escape_literal(iter_discard_path)}' (FORMAT PARQUET);
                 """,
                 current_params,
             )
@@ -878,7 +878,7 @@ def peel_core1_nodes(
                     SELECT * FROM read_parquet($current)
                     WHERE umi1 NOT IN (SELECT umi FROM degree1_umis)
                       AND umi2 NOT IN (SELECT umi FROM degree1_umis)
-                ) TO {quote_literal(iter_kept_path)} (FORMAT PARQUET);
+                ) TO '{duckdb_escape_literal(iter_kept_path)}' (FORMAT PARQUET);
                 """,
                 current_params,
             )
@@ -893,7 +893,7 @@ def peel_core1_nodes(
         if discard_chunks:
             union_sql, union_params = _union_all_parquet_sql(discard_chunks, "chunk")
             con.execute(
-                f"COPY ({union_sql}) TO {quote_literal(discard_path)} (FORMAT PARQUET);",
+                f"COPY ({union_sql}) TO '{duckdb_escape_literal(discard_path)}' (FORMAT PARQUET);",
                 union_params,
             )
             for p in discard_chunks:
@@ -902,7 +902,7 @@ def peel_core1_nodes(
             con.execute(
                 f"""
                 COPY (SELECT * FROM read_parquet($input) WHERE FALSE)
-                TO {quote_literal(discard_path)} (FORMAT PARQUET);
+                TO '{duckdb_escape_literal(discard_path)}' (FORMAT PARQUET);
                 """,
                 {"input": str(input_edgelist_path)},
             )
@@ -1038,7 +1038,7 @@ def absorb_core1_layer(
                     SELECT * EXCLUDE (comp1, comp2, edge_status)
                     FROM tmp_staged_orphans
                     WHERE edge_status IN ('labeled', 'frontier')
-                ) TO {quote_literal(iter_labeled_path)} (FORMAT PARQUET);
+                ) TO '{duckdb_escape_literal(iter_labeled_path)}' (FORMAT PARQUET);
             """)
             n_rescued = con.execute(
                 "SELECT COUNT(*) FROM read_parquet(?)", [str(iter_labeled_path)]
@@ -1048,7 +1048,7 @@ def absorb_core1_layer(
                 COPY (
                     SELECT * EXCLUDE (comp1, comp2, component, edge_status)
                     FROM tmp_staged_orphans WHERE edge_status IN ('conflict', 'fused')
-                ) TO {quote_literal(iter_discarded_path)} (FORMAT PARQUET);
+                ) TO '{duckdb_escape_literal(iter_discarded_path)}' (FORMAT PARQUET);
             """)
             n_discarded = con.execute(
                 "SELECT COUNT(*) FROM read_parquet(?)", [str(iter_discarded_path)]
@@ -1058,7 +1058,7 @@ def absorb_core1_layer(
                 COPY (
                     SELECT * EXCLUDE (comp1, comp2, component, edge_status)
                     FROM tmp_staged_orphans WHERE edge_status = 'orphan'
-                ) TO {quote_literal(iter_still_orphaned_path)} (FORMAT PARQUET);
+                ) TO '{duckdb_escape_literal(iter_still_orphaned_path)}' (FORMAT PARQUET);
             """)
 
             n_umis_absorbed = con.execute("""
@@ -1103,7 +1103,7 @@ def absorb_core1_layer(
         else:
             full_sql = base_sql
         con.execute(
-            f"COPY ({full_sql}) TO {quote_literal(final_path)} (FORMAT PARQUET);",
+            f"COPY ({full_sql}) TO '{duckdb_escape_literal(final_path)}' (FORMAT PARQUET);",
             full_params,
         )
 

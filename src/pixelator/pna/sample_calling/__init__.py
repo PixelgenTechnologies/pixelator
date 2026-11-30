@@ -17,7 +17,7 @@ import pandas as pd
 import polars as pl
 
 from pixelator import __version__
-from pixelator.common.duckdb_utils import quote_literal
+from pixelator.common.duckdb_utils import duckdb_escape_literal
 from pixelator.common.utils import validate_output_name
 from pixelator.pna.analysis_engine import AnalysisManager, PerComponentTask
 from pixelator.pna.anndata import add_missing_adata_info, pna_edgelist_to_anndata
@@ -442,12 +442,12 @@ def sample_calling(
                             WHERE e.umi1 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
                             AND e.umi2 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
                             AND e.component IN (SELECT component FROM sample_components)
-                        ) TO {quote_literal(tmp_edgelist_parquet.name)} (FORMAT parquet);
+                        ) TO '{duckdb_escape_literal(tmp_edgelist_parquet.name)}' (FORMAT parquet);
                     """
             con.execute(query)
             con.sql(
                 f"""CREATE OR REPLACE VIEW edgelist AS SELECT *
-                FROM read_parquet({quote_literal(tmp_edgelist_parquet.name)});"""
+                FROM read_parquet('{duckdb_escape_literal(tmp_edgelist_parquet.name)}');"""
             )
 
             adata = _build_post_sample_calling_anndata(

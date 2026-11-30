@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import fisher_exact, pearsonr
 
-from pixelator.common.duckdb_utils import quote_literal
+from pixelator.common.duckdb_utils import duckdb_escape_literal
 from pixelator.pna.analysis_engine import PerComponentTask
 from pixelator.pna.anndata import add_missing_adata_info, pna_edgelist_to_anndata
 from pixelator.pna.config.panel import PNAAntibodyPanel
@@ -465,7 +465,7 @@ def write_denoised_edgelist(
                 FROM edgelist
                 WHERE umi1 NOT IN (SELECT UNNEST(?))
                 AND umi2 NOT IN (SELECT UNNEST(?))
-            ) TO {quote_literal(output_edgelist_path)} (FORMAT PARQUET)
+            ) TO '{duckdb_escape_literal(output_edgelist_path)}' (FORMAT PARQUET)
             """,
             [umis_to_remove, umis_to_remove],
         )
