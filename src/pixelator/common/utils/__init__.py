@@ -32,6 +32,7 @@ from pixelator.common.utils.paths import (
     get_sample_name,
     gz_size,
     sanity_check_inputs,
+    validate_output_name,
 )
 from pixelator.common.utils.sequences import reverse_complement
 from pixelator.common.utils.serialization import np_encoder, remove_csv_whitespaces
@@ -62,5 +63,6 @@ __all__ = [
     "sanity_check_inputs",
     "single_value",
     "timer",
+    "validate_output_name",
     "write_parameters_file",
 ]

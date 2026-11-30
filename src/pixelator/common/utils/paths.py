@@ -8,12 +8,45 @@ from __future__ import annotations
 import collections.abc
 import gzip
 import logging
+import re
 from pathlib import Path, PurePath
 from typing import Optional, Sequence, Union
 
 from pixelator.common.types import PathType
 
 logger = logging.getLogger(__name__)
+
+# A leading dot is refused so that "." and ".." and hidden files cannot be named.
+_OUTPUT_NAME_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", re.ASCII)
+
+
+def validate_output_name(name: object, kind: str = "sample name") -> str:
+    """Check that ``name`` can be used as the start of an output file name.
+
+    The name must be a single file name made of ASCII letters, digits, ``.``,
+    ``_`` and ``-``, and must not start with a dot. Path separators, ``..``
+    segments and absolute paths are rejected, so joining the name onto an
+    output directory always gives a file directly inside that directory.
+
+    Args:
+        name: the user-supplied name
+        kind: what the name is, used in the error message
+
+    Returns:
+        the name as a string
+
+    Raises:
+        ValueError: if the name is missing or contains anything else
+    """
+    if name is None:
+        raise ValueError(f"A {kind} is missing.")
+    text = str(name)
+    if not _OUTPUT_NAME_RE.fullmatch(text):
+        raise ValueError(
+            f"The {kind} {text!r} is not allowed. Use only letters, digits, "
+            "'.', '_' and '-', and do not start the name with '.'."
+        )
+    return text
 
 
 def create_output_stage_dir(root: PathType, name: str) -> Path:
