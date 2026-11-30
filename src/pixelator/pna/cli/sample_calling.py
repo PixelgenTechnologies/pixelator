@@ -28,6 +28,10 @@ from pixelator.pna.sample_calling import (
     warn_if_undetermined_has_high_enrichment,
 )
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
+from pixelator.pna.sample_calling.output_paths import (
+    SampleCallingOutputDir,
+    check_sample_names,
+)
 from pixelator.pna.sample_calling.report import (
     SampleCallingSampleReport,
     SampleCallingTotalReport,
@@ -100,10 +104,13 @@ def sample_calling_cli(
     # some basic sanity check on the input files
     sanity_check_inputs(input_files=input_pxl_file, allowed_extensions=("pxl",))
 
-    sample_calling_output = create_output_stage_dir(output, "sample_calling")
+    output_dir = SampleCallingOutputDir(
+        create_output_stage_dir(output, "sample_calling")
+    )
 
     pool_name = Path(input_pxl_file).name.split(".")[0]
     undetermined_sample_name = f"{pool_name}_undetermined"
+    total_report_name = f"{pool_name}.sample_calling.report.json"
 
     try:
         panel_info = PNAAntibodyPanel.from_pxl_dataset(read(input_pxl_file))
@@ -114,7 +121,7 @@ def sample_calling_cli(
             samplesheet=samplesheet,
             pool_name=pool_name,
             null_reason=exc.reason,
-            sample_calling_output=sample_calling_output,
+            output_dir=output_dir,
             pool_metadata=PxlFile(Path(input_pxl_file)).metadata(),
         )
         return
@@ -135,12 +142,22 @@ def sample_calling_cli(
         all_hashing_antibodies=hashing_antibodies_in_panel,
         pool_name=pool_name,
     )
+    output_dir.check_writable(
+        [
+            *(
+                file_name
+                for name in [*hashed_antibodies.keys(), undetermined_sample_name]
+                for file_name in _sample_output_file_names(name)
+            ),
+            total_report_name,
+        ]
+    )
 
     input_pxl_dataset = read(Path(input_pxl_file))
     output_files = sample_calling(
         input_pxl=input_pxl_dataset,
         hashing_antibody_mapping=hashed_antibodies,
-        output_folder=sample_calling_output,
+        output_folder=output_dir,
         remove_incompatible=remove_incompatible,
         enrichment_threshold=enrichment_threshold,
         undetermined_sample_name=undetermined_sample_name,
@@ -148,13 +165,14 @@ def sample_calling_cli(
 
     for pxl_file in output_files:
         sample_name = get_sample_name(pxl_file)
+        _, meta_name, report_name = _sample_output_file_names(sample_name)
         sample_pxl = read(pxl_file)
-        write_parameters_file(
-            ctx,
-            sample_calling_output / f"{sample_name}.meta.json",
-            command_path="pixelator single-cell-pna sample-calling",
-        )
-        metrics = sample_calling_output / f"{sample_name}.report.json"
+        with output_dir.write(meta_name) as meta_path:
+            write_parameters_file(
+                ctx,
+                meta_path,
+                command_path="pixelator single-cell-pna sample-calling",
+            )
         output_reads = int(sample_pxl.adata().obs["reads_in_component"].sum())
         input_reads = int(
             input_pxl_dataset.filter(components=sample_pxl.adata().obs.index.tolist())
@@ -172,7 +190,8 @@ def sample_calling_cli(
             input_reads=input_reads,
             output_reads=output_reads,
         )
-        report.write_json_file(metrics, indent=4)
+        with output_dir.write(report_name) as report_path:
+            report.write_json_file(report_path, indent=4)
 
     # Create a report with information from all samples (including undetermined)
     final_dataset = read(output_files)
@@ -181,9 +200,8 @@ def sample_calling_cli(
         input_reads=int(input_pxl_dataset.adata().obs["reads_in_component"].sum()),
         undetermined_sample_name=undetermined_sample_name,
     )
-    total_report.write_json_file(
-        sample_calling_output / f"{pool_name}.sample_calling.report.json", indent=4
-    )
+    with output_dir.write(total_report_name) as total_report_path:
+        total_report.write_json_file(total_report_path, indent=4)
 
     if undetermined_sample_name in final_dataset.sample_names():
         warn_if_undetermined_has_high_enrichment(
@@ -197,16 +215,26 @@ def sample_calling_cli(
         )
 
     if not save_undetermined:
-        undetermined_pxl = (
-            sample_calling_output / f"{undetermined_sample_name}.dehashed.pxl"
-        )
+        undetermined_pxl = output_dir.root / f"{undetermined_sample_name}.dehashed.pxl"
         undetermined_pxl.unlink(missing_ok=True)
+
+
+def _sample_output_file_names(sample_name: str) -> tuple[str, str, str]:
+    """Return the dataset, parameter file and report names for ``sample_name``.
+
+    The parameter file and report are named from the dataset file name, so a
+    sample name containing a dot keeps only the part before the first dot.
+    """
+    dataset_name = f"{sample_name}.dehashed.pxl"
+    stem = get_sample_name(dataset_name)
+    return dataset_name, f"{stem}.meta.json", f"{stem}.report.json"
 
 
 def _reject_reserved_samplesheet_names(
     sample_names: list, undetermined_sample_name: str
 ) -> None:
-    """Reject samplesheet names reserved for components that were not called."""
+    """Reject samplesheet names that are reserved or unusable as file names."""
+    check_sample_names(sample_names)
     if "undetermined" in sample_names:
         raise ValueError(
             "The sample 'undetermined' is not allowed in the samplesheet as it "
@@ -227,15 +255,16 @@ def _pass_through_null_sample_calling(
     samplesheet: str,
     pool_name: str,
     null_reason: str,
-    sample_calling_output: Path,
+    output_dir: SampleCallingOutputDir,
     pool_metadata: dict | None = None,
 ) -> None:
     """Write a null pxl for every samplesheet sample in this pool.
 
     A missing or unmatched samplesheet is a configuration error and still
     raises. Samples that the sheet names are kept so they show up downstream.
-    Reserved sample names are rejected the same way as a successful run.
-    Panel metadata from the pool file is copied onto each null file.
+    Reserved and unsafe sample names are rejected the same way as a successful
+    run, before any file is written. Panel metadata from the pool file is
+    copied onto each null file.
     """
     samplesheet_df = pl.read_csv(samplesheet)
     if "pool" not in samplesheet_df.columns or "sample" not in samplesheet_df.columns:
@@ -255,19 +284,32 @@ def _pass_through_null_sample_calling(
             f"No matching entries found in samplesheet for pool '{pool_name}'."
         )
 
+    total_report_name = f"{pool_name}.sample_calling.report.json"
+    output_dir.check_writable(
+        [
+            *(
+                f"{sample_name}{suffix}"
+                for sample_name in sample_names
+                for suffix in (".dehashed.pxl", ".meta.json", ".report.json")
+            ),
+            total_report_name,
+        ]
+    )
+
     for sample_name in sample_names:
-        target = sample_calling_output / f"{sample_name}.dehashed.pxl"
-        write_null_pxl(
-            target,
-            sample_name=str(sample_name),
-            reason=null_reason,
-            source_metadata=pool_metadata,
-        )
-        write_parameters_file(
-            ctx,
-            sample_calling_output / f"{sample_name}.meta.json",
-            command_path="pixelator single-cell-pna sample-calling",
-        )
+        with output_dir.write(f"{sample_name}.dehashed.pxl") as target:
+            write_null_pxl(
+                target,
+                sample_name=str(sample_name),
+                reason=null_reason,
+                source_metadata=pool_metadata,
+            )
+        with output_dir.write(f"{sample_name}.meta.json") as meta_path:
+            write_parameters_file(
+                ctx,
+                meta_path,
+                command_path="pixelator single-cell-pna sample-calling",
+            )
         report = SampleCallingSampleReport(
             sample_id=str(sample_name),
             product_id="single-cell-pna",
@@ -278,9 +320,8 @@ def _pass_through_null_sample_calling(
             status="failed",
             null_reason=null_reason,
         )
-        report.write_json_file(
-            sample_calling_output / f"{sample_name}.report.json", indent=4
-        )
+        with output_dir.write(f"{sample_name}.report.json") as report_path:
+            report.write_json_file(report_path, indent=4)
 
     total_report = SampleCallingTotalReport(
         sample_id="all",
@@ -293,7 +334,5 @@ def _pass_through_null_sample_calling(
         status="failed",
         null_reason=null_reason,
     )
-    total_report.write_json_file(
-        sample_calling_output / f"{pool_name}.sample_calling.report.json",
-        indent=4,
-    )
+    with output_dir.write(total_report_name) as total_report_path:
+        total_report.write_json_file(total_report_path, indent=4)

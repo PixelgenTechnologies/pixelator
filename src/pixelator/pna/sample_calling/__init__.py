@@ -27,6 +27,10 @@ from pixelator.pna.config.panel import (
 from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
+from pixelator.pna.sample_calling.output_paths import (
+    SampleCallingOutputDir,
+    check_sample_names,
+)
 from pixelator.pna.sample_calling.report import SampleCallingTotalReport
 
 logger = logging.getLogger(__name__)
@@ -327,7 +331,7 @@ def _find_nodes_to_remove(
 def sample_calling(
     input_pxl: PNAPixelDataset,
     hashing_antibody_mapping: HashedAntibodyMapping,
-    output_folder: Path,
+    output_folder: Path | SampleCallingOutputDir,
     enrichment_threshold: float = 10.0,
     remove_incompatible: bool = True,
     undetermined_sample_name: str = "undetermined",
@@ -346,7 +350,7 @@ def sample_calling(
         input_pxl: The input pixel dataset to be split by sample.
         hashing_antibody_mapping: Information about hashing antibodies, including a mapping from
             sample names to lists of hashed antibody names.
-        output_folder: Directory where output pxl files will be written.
+        output_folder: Existing directory where output pxl files will be written.
         enrichment_threshold: Minimum hash enrichment factor required to assign a component to a
             sample. The enrichment factor is the highest hash count divided by the second highest
             hash count. Defaults to 10.0.
@@ -357,7 +361,20 @@ def sample_calling(
 
     Returns:
         List of all output pxl files created.
+
+    Raises:
+        ValueError: If a sample name cannot be used as a file name, or an
+            output path is a symlink or resolves outside ``output_folder``.
     """
+    output_dir = (
+        output_folder
+        if isinstance(output_folder, SampleCallingOutputDir)
+        else SampleCallingOutputDir(output_folder)
+    )
+    sample_names = [*hashing_antibody_mapping.keys(), undetermined_sample_name]
+    check_sample_names(sample_names)
+    output_dir.check_writable(f"{name}.dehashed.pxl" for name in sample_names)
+
     hash_info = collect_hash_info(
         input_pxl,
         hashing_antibody_mapping,
@@ -372,7 +389,7 @@ def sample_calling(
         sample_name = str(group["called_sample"].first())
         logger.info("Running sample calling for sample: %s", sample_name)
         comps = group["component"].to_list()
-        target_path = output_folder / (sample_name + ".dehashed.pxl")
+        target_name = sample_name + ".dehashed.pxl"
         sample_data = input_pxl.filter(components=comps)
 
         metadata = {
@@ -450,12 +467,15 @@ def sample_calling(
                 hashing_antibody_mapping,
             )
 
-            with PixelFileWriter(target_path) as pxl_file_writer:
+            with (
+                output_dir.write(target_name) as staging_path,
+                PixelFileWriter(staging_path) as pxl_file_writer,
+            ):
                 pxl_file_writer.write_metadata(metadata)
                 pxl_file_writer.write_panel(panel)
                 pxl_file_writer.write_edgelist(Path(tmp_edgelist_parquet.name))
                 pxl_file_writer.write_adata(adata)
-            output_files.append(target_path)
+            output_files.append(output_dir.root / target_name)
 
     return output_files
 
