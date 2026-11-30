@@ -17,6 +17,7 @@ from pixelator.common.utils import (
     log_step_start,
     sanity_check_inputs,
     timer,
+    validate_output_name,
     write_parameters_file,
 )
 from pixelator.pna.aggregate import InvalidEdgelistSchemaError, aggregate_edgelist
@@ -24,6 +25,15 @@ from pixelator.pna.aggregate.report import AggregateSampleReport
 from pixelator.pna.cli.common import memory_option, output_option, threads_option
 
 logger = logging.getLogger(__name__)
+
+
+def _validate_sample_name_option(ctx, param, value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        return validate_output_name(value)
+    except ValueError as error:
+        raise click.BadParameter(str(error), ctx=ctx, param=param) from error
 
 
 @click.command(
@@ -51,6 +61,7 @@ logger = logging.getLogger(__name__)
     default=None,
     show_default=False,
     type=click.STRING,
+    callback=_validate_sample_name_option,
     help=(
         "Override the basename of the output parquet file. "
         "Default is the basename of the first input file up to the first dot."

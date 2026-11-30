@@ -15,6 +15,7 @@ from pixelator.common.utils import (
     log_step_start,
     sanity_check_inputs,
     timer,
+    validate_output_name,
     write_parameters_file,
 )
 from pixelator.pna import read
@@ -206,7 +207,13 @@ def sample_calling_cli(
 def _reject_reserved_samplesheet_names(
     sample_names: list, undetermined_sample_name: str
 ) -> None:
-    """Reject samplesheet names reserved for components that were not called."""
+    """Reject samplesheet names that cannot be used for the sample's output files.
+
+    Names reserved for components that were not called are rejected, and so is
+    any name that is not a plain file name (see ``validate_output_name``).
+    """
+    for sample_name in sample_names:
+        validate_output_name(sample_name, kind="samplesheet sample name")
     if "undetermined" in sample_names:
         raise ValueError(
             "The sample 'undetermined' is not allowed in the samplesheet as it "

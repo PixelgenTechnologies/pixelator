@@ -17,6 +17,7 @@ import pandas as pd
 import polars as pl
 
 from pixelator import __version__
+from pixelator.common.utils import validate_output_name
 from pixelator.pna.analysis_engine import AnalysisManager, PerComponentTask
 from pixelator.pna.anndata import add_missing_adata_info, pna_edgelist_to_anndata
 from pixelator.pna.config.panel import (
@@ -357,7 +358,14 @@ def sample_calling(
 
     Returns:
         List of all output pxl files created.
+
+    Raises:
+        ValueError: If a sample name or ``undetermined_sample_name`` is not a
+            plain file name (see ``validate_output_name``).
     """
+    for name in [*hashing_antibody_mapping.keys(), undetermined_sample_name]:
+        validate_output_name(name)
+
     hash_info = collect_hash_info(
         input_pxl,
         hashing_antibody_mapping,
