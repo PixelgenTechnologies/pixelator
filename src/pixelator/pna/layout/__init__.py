@@ -6,7 +6,7 @@ Copyright © 2024 Pixelgen Technologies AB.
 import itertools
 import os
 import tempfile
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Iterable
 
 import pandas as pd
@@ -21,6 +21,38 @@ from pixelator.pna.analysis_engine import (
 from pixelator.pna.graph import PNAGraph
 from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
+
+_LAYOUT_FILE_SUFFIX = "_layout.parquet"
+
+
+def _layout_file_name(component_id: str) -> str:
+    """Return the work folder file name used for the layout of ``component_id``.
+
+    The component id is read from the input pxl file, so it must be a single
+    plain path segment for the file to stay inside the work folder.
+
+    Raises:
+        ValueError: If the component id is not a single plain path segment.
+    """
+    separators = {"/", os.sep} | ({os.altsep} if os.altsep else set())
+    if (
+        not isinstance(component_id, str)
+        or component_id in {"", ".", ".."}
+        or "\x00" in component_id
+        or any(sep in component_id for sep in separators)
+    ):
+        raise ValueError(
+            f"Invalid component id {component_id!r}: component ids must be a "
+            "single path segment without path separators."
+        )
+    file_name = f"{component_id}{_LAYOUT_FILE_SUFFIX}"
+    pure_name = PurePath(file_name)
+    if pure_name.anchor or pure_name.parts != (file_name,):
+        raise ValueError(
+            f"Invalid component id {component_id!r}: component ids must be a "
+            "single path segment without path separators."
+        )
+    return file_name
 
 
 class CreateLayout(PerComponentTask):
@@ -98,7 +130,15 @@ class CreateLayout(PerComponentTask):
 
         Raises:
             TypeError: If the component is not a Graph or a LazyFrame.
+            ValueError: If the component id is not a single plain path segment.
         """
+        file_name = _layout_file_name(component_id)
+        if self._work_folder is None:
+            raise RuntimeError(
+                "Work folder is not set up. Clean call setup before running the task."
+            )
+        tmp_file_path = self._work_folder / file_name
+
         results = []
         for algo in self._layout_algorithms:
             # TODO to get things working working with setting a different
@@ -115,11 +155,6 @@ class CreateLayout(PerComponentTask):
             results.append(layout)
 
         concatenated = pd.concat(results, axis=0).reset_index(drop=True)
-        if self._work_folder is None:
-            raise RuntimeError(
-                "Work folder is not set up. Clean call setup before running the task."
-            )
-        tmp_file_path = self._work_folder / f"{component_id}_layout.parquet"
         concatenated.to_parquet(tmp_file_path)
 
         return [str(tmp_file_path)]
