@@ -3,6 +3,7 @@
 Copyright © 2022 Pixelgen Technologies AB.
 """
 
+import io
 import logging
 import pickle
 import socketserver
@@ -132,6 +133,42 @@ class ClickHandler(logging.Handler):
 
 
 LOCALHOST = "localhost"
+_MAX_LOG_FRAME_SIZE = 10 * 1024 * 1024
+
+
+class _LogRecordUnpickler(pickle.Unpickler):
+    """Unpickler that refuses to resolve any global callable or class."""
+
+    def find_class(self, module: str, name: str) -> typing.NoReturn:
+        """Reject all global lookups when unpickling a log record dictionary.
+
+        Args:
+            module: Module name requested by the pickle stream.
+            name: Attribute name requested by the pickle stream.
+
+        Raises:
+            pickle.UnpicklingError: Always raised to prevent arbitrary code execution.
+        """
+        raise pickle.UnpicklingError(
+            f"Refusing to unpickle global {module}.{name} in log record"
+        )
+
+
+def _unpickle_log_record_dict(data: bytes) -> dict[str, typing.Any]:
+    obj = _LogRecordUnpickler(io.BytesIO(data)).load()
+    if not isinstance(obj, dict):
+        raise pickle.UnpicklingError("Log record payload must unpickle to a dict")
+    return obj
+
+
+def _recv_exact(conn, length: int) -> bytes | None:
+    data = bytearray()
+    while len(data) < length:
+        piece = conn.recv(length - len(data))
+        if not piece:
+            return None
+        data.extend(piece)
+    return bytes(data)
 
 
 class LoggingSetup:
@@ -276,19 +313,29 @@ class LogRecordStreamHandler(socketserver.StreamRequestHandler):
         """Handle requests."""
         while True:
             try:
-                chunk = self.connection.recv(4)
-                if len(chunk) < 4:
+                header = _recv_exact(self.connection, 4)
+                if header is None:
                     break
-                slen = struct.unpack(">L", chunk)[0]
-                chunk = self.connection.recv(slen)
-                while len(chunk) < slen:
-                    chunk = chunk + self.connection.recv(slen - len(chunk))
-                obj = pickle.loads(chunk)
+                slen = struct.unpack(">L", header)[0]
+                if slen == 0 or slen > _MAX_LOG_FRAME_SIZE:
+                    break
+                chunk = _recv_exact(self.connection, slen)
+                if chunk is None:
+                    break
+                obj = _unpickle_log_record_dict(chunk)
                 record = logging.makeLogRecord(obj)
                 self.handle_log_record(record)
             except TimeoutError:
-                if self.server.is_shutting_down.is_set():
+                if self.server.is_shutting_down.is_set():  # type: ignore[attr-defined]
                     break
+            except (
+                pickle.UnpicklingError,
+                EOFError,
+                ValueError,
+                TypeError,
+                struct.error,
+            ):
+                break
 
     def handle_log_record(self, record):
         """Handle a log record.
