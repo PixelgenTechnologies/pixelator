@@ -136,11 +136,13 @@ def connect_duckdb(
     conn = duckdb.connect(database=str(database), read_only=read_only, config=config)
 
     resolved_temp_dir = str(resolve_duckdb_temp_dir(temp_dir).absolute())
-    commands = [f"SET temp_directory = '{resolved_temp_dir}';"]
+    commands = [f"SET temp_directory = {quote_literal(resolved_temp_dir)};"]
 
     resolved_size = temp_dir_size_limit or get_duckdb_max_temp_dir_size_from_env()
     if resolved_size is not None:
-        commands.append(f"SET max_temp_directory_size = '{resolved_size}';")
+        commands.append(
+            f"SET max_temp_directory_size = {quote_literal(resolved_size)};"
+        )
 
     conn.execute("\n".join(commands))
     return conn
