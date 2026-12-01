@@ -5,7 +5,11 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from pixelator.common.duckdb_utils import connect_duckdb, resolve_duckdb_temp_dir
+from pixelator.common.duckdb_utils import (
+    connect_duckdb,
+    duckdb_escape_literal,
+    resolve_duckdb_temp_dir,
+)
 
 
 def _threads(con) -> int:
@@ -49,3 +53,12 @@ def test_connect_duckdb_threads_unset_keeps_duckdb_default(monkeypatch):
     monkeypatch.delenv("PIXELATOR_DUCKDB_THREADS", raising=False)
     with connect_duckdb() as con, duckdb.connect() as reference:
         assert _threads(con) == _threads(reference)
+
+
+def test_duckdb_escape_literal_escapes_quotes_and_rejects_nul(tmp_path):
+    """Single quotes are doubled, backslashes stay literal, and NUL is rejected."""
+    path = tmp_path / "dir'with\\quote.parquet"
+    assert duckdb_escape_literal(path) == str(path).replace("'", "''")
+    assert duckdb_escape_literal("a'b''c") == "a''b''''c"
+    with pytest.raises(ValueError, match="contains NUL"):
+        duckdb_escape_literal("bad\x00path")

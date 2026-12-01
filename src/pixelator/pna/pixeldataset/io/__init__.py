@@ -108,7 +108,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from pixelator.common.duckdb_utils import connect_duckdb
+from pixelator.common.duckdb_utils import connect_duckdb, duckdb_escape_literal
 
 from .inplace_pixel_data_filterer import InplacePixelDataFilterer
 from .pixel_data_viewer import PixelDataViewer, PixelDataViewerSession
@@ -151,8 +151,8 @@ def copy_databases(src_db: Path, target_db: Path) -> None:
         target_db: The target PXL file.
     """
     query = f"""
-    ATTACH '{str(src_db)}' AS src (READ_ONLY);
-    ATTACH '{str(target_db)}' AS target;
+    ATTACH '{duckdb_escape_literal(src_db)}' AS src (READ_ONLY);
+    ATTACH '{duckdb_escape_literal(target_db)}' AS target;
     COPY FROM DATABASE src TO target;
     """
 
