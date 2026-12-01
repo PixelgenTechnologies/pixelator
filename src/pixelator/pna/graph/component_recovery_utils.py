@@ -49,19 +49,6 @@ def n_molecules_sql(has_uei_count: bool) -> str:
     return "SUM(uei_count)" if has_uei_count else "COUNT(*)"
 
 
-def _union_all_parquet_sql(
-    paths: typing.Sequence[Path], param_prefix: str
-) -> tuple[str, dict[str, str]]:
-    """Build ``SELECT * FROM read_parquet($...) UNION ALL ...`` with bound paths.
-
-    Returns:
-        The SQL text and the named parameters that hold the paths.
-    """
-    params = {f"{param_prefix}_{i}": str(path) for i, path in enumerate(paths)}
-    sql = " UNION ALL ".join(f"SELECT * FROM read_parquet(${name})" for name in params)
-    return sql, params
-
-
 class ConnectedComponentException(PixelatorBaseException):
     """Raised when the data yields no cells during component recovery.
 
@@ -891,10 +878,9 @@ def peel_core1_nodes(
 
         discard_path = working_dir / "core1_discard_pile.parquet"
         if discard_chunks:
-            union_sql, union_params = _union_all_parquet_sql(discard_chunks, "chunk")
             con.execute(
-                f"COPY ({union_sql}) TO '{duckdb_escape_literal(discard_path)}' (FORMAT PARQUET);",
-                union_params,
+                f"COPY (SELECT * FROM read_parquet($chunks)) TO '{duckdb_escape_literal(discard_path)}' (FORMAT PARQUET);",
+                {"chunks": [str(p) for p in discard_chunks]},
             )
             for p in discard_chunks:
                 p.unlink(missing_ok=True)
@@ -1091,15 +1077,12 @@ def absorb_core1_layer(
 
         final_path = working_dir / "edgelist_with_core1_absorbed.parquet"
         base_sql = "SELECT * FROM read_parquet($base)"
-        full_params = {"base": str(base_edgelist_path)}
+        full_params: dict[str, typing.Any] = {"base": str(base_edgelist_path)}
         if labeled_chunks:
-            chunks_union_sql, chunk_params = _union_all_parquet_sql(
-                labeled_chunks, "chunk"
-            )
             full_sql = (
-                f"{base_sql} UNION ALL BY NAME SELECT * FROM ({chunks_union_sql})"
+                f"{base_sql} UNION ALL BY NAME SELECT * FROM read_parquet($chunks)"
             )
-            full_params.update(chunk_params)
+            full_params["chunks"] = [str(p) for p in labeled_chunks]
         else:
             full_sql = base_sql
         con.execute(
