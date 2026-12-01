@@ -311,28 +311,6 @@ class GraphSampleReport(SampleReport):
         )
 
     @pydantic.computed_field(  # type: ignore
-        description="The redundancy of edge detection. The saturation is calculated as: `1 - # graph edges / # graph reads`",
-        return_type=float,
-    )
-    @property
-    def edge_saturation(self):
-        """Return the edge saturation."""
-        if self.reads_output == 0:
-            return 0.0
-        return 1 - self.edge_count_post_recovery / self.reads_output
-
-    @pydantic.computed_field(  # type: ignore
-        description="The redundancy of node detection. The saturation is calculated as: `1 - # graph node / # graph reads`",
-        return_type=float,
-    )
-    @property
-    def node_saturation(self):
-        """Return the node saturation."""
-        if self.reads_output == 0:
-            return 0.0
-        return 1 - self.node_count_post_recovery / self.reads_output
-
-    @pydantic.computed_field(  # type: ignore
         description="The number of reads discarded due to cell size filtering and multiplet recovery.",
         return_type=int,
     )
