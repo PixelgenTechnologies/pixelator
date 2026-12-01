@@ -15,7 +15,12 @@ import polars as pl
 from pixelator.common.duckdb_utils import connect_duckdb
 
 from .panel_alignment import ViewAlignment, align_view_panels
-from .pxl_file import PXL_FILE_MANDATOR_TABLES, PXL_FILE_OTHER_TABLES, PxlFile
+from .pxl_file import (
+    PXL_FILE_MANDATOR_TABLES,
+    PXL_FILE_OTHER_TABLES,
+    PxlFile,
+    check_pxl_catalog,
+)
 from .query_builder import Query, marker_rename_expression
 
 # Unquoted DuckDB identifiers used in generated ATTACH / CREATE VIEW SQL.
@@ -292,9 +297,13 @@ class PixelDataViewerSession:
     def _create_open_connection(self) -> duckdb.DuckDBPyConnection:
         """Create an in-memory DuckDB connection with PXL files attached."""
         connection = connect_duckdb(":memory:")
-        self._attach_to_files(connection)
-        for table in PXL_FILE_OTHER_TABLES:
-            self._simple_union_table_view(connection, table, table)
+        try:
+            self._attach_to_files(connection)
+            for table in PXL_FILE_OTHER_TABLES:
+                self._simple_union_table_view(connection, table, table)
+        except BaseException:
+            connection.close()
+            raise
         return connection
 
     def _attach_to_files(self, connection: duckdb.DuckDBPyConnection) -> None:
@@ -302,6 +311,8 @@ class PixelDataViewerSession:
         for _sample_name, path, db_name in self._sources:
             query += f"ATTACH DATABASE '{path}' AS {db_name} (READ_ONLY);\n"
         connection.execute(query)
+        for _sample_name, path, db_name in self._sources:
+            check_pxl_catalog(connection, path, database=db_name)
 
     def _simple_union_table_view(
         self,

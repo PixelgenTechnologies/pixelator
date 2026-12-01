@@ -18,7 +18,7 @@ from pixelator.pna.config.panel.tables import (
     stored_panel_marker_columns,
     write_panel_tables,
 )
-from pixelator.pna.pixeldataset.io.pxl_file import DERIVED_OBSM_KEYS
+from pixelator.pna.pixeldataset.io.pxl_file import DERIVED_OBSM_KEYS, check_pxl_catalog
 from pixelator.pna.utils import init_duckdb_conn
 
 if TYPE_CHECKING:
@@ -79,8 +79,12 @@ class PixelFileWriter:
         self._connection: duckdb.DuckDBPyConnection = None  # type: ignore
 
     def open(self):
-        """Open a connection to the PXL file."""
-        self._connection = init_duckdb_conn(
+        """Open a connection to the PXL file.
+
+        Raises:
+            UnsafePxlFileError: If the existing file defines a view or a macro.
+        """
+        connection = init_duckdb_conn(
             path=self.path,
             read_only=False,
             temp_dir=self._temp_dir,
@@ -88,6 +92,12 @@ class PixelFileWriter:
             memory_limit=self._memory_limit,
             threads=self._threads,
         )
+        try:
+            check_pxl_catalog(connection, self.path)
+        except BaseException:
+            connection.close()
+            raise
+        self._connection = connection
 
     def close(self):
         """Close the connection to the PXL file."""
