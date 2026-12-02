@@ -227,5 +227,5 @@ def edgelist(
         indent=4,
     )
 
-    if report.output_reads < report.input_reads / 2:
-        raise click.ClickException(">50% of reads were discarded. Check panel file.")
+    if report.output_reads < report.input_reads * 0.25:
+        raise click.ClickException(">75% of reads were discarded. Check panel file.")
