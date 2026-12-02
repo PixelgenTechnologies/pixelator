@@ -11,7 +11,7 @@ from pixelator.common.duckdb_utils import connect_duckdb
 from pixelator.pna.pixeldataset.io.anndata_helper import AnnDataHelper
 from pixelator.pna.pixeldataset.io.pixel_data_viewer import PixelDataViewer
 from pixelator.pna.pixeldataset.io.pixel_file_writer import PixelFileWriter
-from pixelator.pna.pixeldataset.io.pxl_file import PxlFile
+from pixelator.pna.pixeldataset.io.pxl_file import PxlFile, check_pxl_catalog
 from pixelator.pna.utils.utils import normalize_input_to_list
 
 
@@ -101,7 +101,8 @@ class InplacePixelDataFilterer:
 
         components_as_list: list[str] = normalize_input_to_list(components)  # type: ignore
 
-        with connect_duckdb(self.pxl_file.path) as connection:
+        with connect_duckdb(self.pxl_file.path, external_access=False) as connection:
+            check_pxl_catalog(connection, self.pxl_file.path)
             self._filter_edgelist(connection, components_as_list)
             self._filter_proximity(connection, components_as_list)
             self._filter_layouts(connection, components_as_list)

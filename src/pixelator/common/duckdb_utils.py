@@ -111,6 +111,7 @@ def connect_duckdb(
     config: dict | None = None,
     temp_dir: str | Path | None = None,
     temp_dir_size_limit: str | None = None,
+    external_access: bool = True,
 ) -> duckdb.DuckDBPyConnection:
     """Open a DuckDB connection with the spill (temp) directory always set.
 
@@ -126,6 +127,10 @@ def connect_duckdb(
             ``TMPDIR``, or ``/tmp``.
         temp_dir_size_limit: The spill directory size limit. Defaults to
             ``PIXELATOR_DUCKDB_MAX_TEMP_DIR_SIZE`` when unset.
+        external_access: When False, turn off DuckDB's access to files and the
+            network other than ``database`` and the spill directory, before the
+            connection is returned. It cannot be turned back on for this
+            connection, and no other database can be attached to it.
 
     Returns:
         A DuckDB connection with ``temp_directory`` configured.
@@ -145,6 +150,9 @@ def connect_duckdb(
         commands.append(
             f"SET max_temp_directory_size = '{duckdb_escape_literal(resolved_size)}';"
         )
+    # Last: DuckDB refuses to change the spill directory once this is off.
+    if not external_access:
+        commands.append("SET enable_external_access = false;")
 
     conn.execute("\n".join(commands))
     return conn

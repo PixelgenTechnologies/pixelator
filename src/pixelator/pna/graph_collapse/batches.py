@@ -13,6 +13,10 @@ import duckdb
 import pyarrow as pa
 
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
+from pixelator.pna.pixeldataset.io.pxl_file import (
+    UnsafePxlFileError,
+    check_pxl_catalog,
+)
 
 SOURCE = "collapse_input"
 
@@ -68,11 +72,20 @@ def attach_input(
     Returns:
         The writer's connection.
 
+    Raises:
+        UnsafePxlFileError: If the input defines a view or a macro. The input
+            is detached again.
+
     """
     con = writer.get_connection()
     con.execute(
         f"ATTACH {_sql_string(str(input_pxl_file.path))} AS {SOURCE} (READ_ONLY)"
     )
+    try:
+        check_pxl_catalog(con, input_pxl_file.path, database=SOURCE)
+    except UnsafePxlFileError:
+        con.execute(f"DETACH {SOURCE}")
+        raise
     con.execute(f"CREATE TABLE edgelist AS SELECT * FROM {SOURCE}.edgelist LIMIT 0")
     return con
 

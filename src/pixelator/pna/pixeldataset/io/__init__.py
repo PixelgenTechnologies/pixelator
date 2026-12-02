@@ -119,6 +119,8 @@ from .pxl_file import (
     PXL_FILE_OTHER_TABLES,
     NullPxlFileError,
     PxlFile,
+    UnsafePxlFileError,
+    check_pxl_catalog,
     reject_null_pxl,
     write_null_pxl,
 )
@@ -135,6 +137,7 @@ __all__ = [
     "PxlFile",
     "Query",
     "QueryBuilder",
+    "UnsafePxlFileError",
     "reject_null_pxl",
     "write_null_pxl",
 ]
@@ -149,12 +152,18 @@ def copy_databases(src_db: Path, target_db: Path) -> None:
     Args:
         src_db: The source PXL file.
         target_db: The target PXL file.
-    """
-    query = f"""
-    ATTACH '{duckdb_escape_literal(src_db)}' AS src (READ_ONLY);
-    ATTACH '{duckdb_escape_literal(target_db)}' AS target;
-    COPY FROM DATABASE src TO target;
-    """
 
+    Raises:
+        UnsafePxlFileError: If the source defines a view or a macro.
+    """
     with connect_duckdb() as connection:
-        connection.execute(query)
+        connection.execute(
+            f"ATTACH '{duckdb_escape_literal(src_db)}' AS src (READ_ONLY);"
+        )
+        check_pxl_catalog(connection, src_db, database="src")
+        connection.execute(
+            f"""
+            ATTACH '{duckdb_escape_literal(target_db)}' AS target;
+            COPY FROM DATABASE src TO target;
+            """
+        )

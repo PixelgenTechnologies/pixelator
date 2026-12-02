@@ -64,6 +64,99 @@ class NullPxlFileError(PixelatorBaseException):
         )
 
 
+class UnsafePxlFileError(PixelatorBaseException, ValueError):
+    """Raised when a pxl file defines views or macros.
+
+    A pxl file stores its data in tables. A view or macro in it is SQL written by
+    whoever made the file, and DuckDB would run it with the reader's access to
+    local files, so such a file is refused before any of its objects is read.
+
+    Attributes:
+        path: Path of the refused pxl file.
+        objects: The views and macros found in it.
+    """
+
+    def __init__(self, path: Path, objects: list[str]) -> None:
+        """Initialize the error.
+
+        Args:
+            path: Path of the refused pxl file.
+            objects: The views and macros found in it.
+        """
+        self.path = Path(path)
+        self.objects = objects
+        super().__init__(
+            f"{self.path} is not a valid pxl file: it defines views or macros "
+            f"({', '.join(objects)}). Pxl files may only store tables."
+        )
+
+
+def check_pxl_catalog(
+    connection: duckdb.DuckDBPyConnection,
+    path: Path,
+    database: str | None = None,
+) -> None:
+    """Refuse a pxl file whose catalog defines views or macros.
+
+    Call it on the connection that will query the file, right after the file is
+    opened or attached and before any of its objects is read. DuckDB loads the
+    catalog when the file is opened, so the objects checked are the ones later
+    queries use.
+
+    Args:
+        connection: The connection the file is opened or attached on.
+        path: Path of the file, for the error message.
+        database: The name the file is attached under. Defaults to the
+            connection's main database, for a file opened directly.
+
+    Raises:
+        UnsafePxlFileError: If the file defines a view or a macro.
+    """
+    # Catalog functions are schema-qualified: a macro in the file's own schema
+    # would otherwise shadow them when the file is the main database.
+    database_filter = (
+        "database_name = system.main.current_database()"
+        if database is None
+        else "database_name = $database"
+    )
+    params = {} if database is None else {"database": database}
+    views = connection.execute(
+        f"SELECT schema_name, view_name FROM system.main.duckdb_views() "
+        f"WHERE {database_filter}",
+        params,
+    ).fetchall()
+    macros = connection.execute(
+        f"SELECT DISTINCT schema_name, function_name "
+        f"FROM system.main.duckdb_functions() WHERE {database_filter}",
+        params,
+    ).fetchall()
+    objects = [f"view {schema}.{name}" for schema, name in views]
+    objects += [f"macro {schema}.{name}" for schema, name in macros]
+    if objects:
+        raise UnsafePxlFileError(path, sorted(objects))
+
+
+def connect_pxl_file_read_only(path: Path) -> duckdb.DuckDBPyConnection:
+    """Open ``path`` read-only with external file and network access turned off.
+
+    Args:
+        path: The pxl file.
+
+    Returns:
+        A connection with ``path`` as its main database.
+
+    Raises:
+        UnsafePxlFileError: If the file defines a view or a macro.
+    """
+    connection = connect_duckdb(path, read_only=True, external_access=False)
+    try:
+        check_pxl_catalog(connection, path)
+    except BaseException:
+        connection.close()
+        raise
+    return connection
+
+
 class PxlFile:
     """PxlFile represents a a pxl file on disk and provides basic utility methods."""
 
@@ -88,8 +181,12 @@ class PxlFile:
             )
 
     def is_pxl_file(self) -> bool:
-        """Check if the file is a PXL file."""
-        with connect_duckdb(self.path, read_only=True) as con:
+        """Check if the file is a PXL file.
+
+        Raises:
+            UnsafePxlFileError: If the file defines a view or a macro.
+        """
+        with connect_pxl_file_read_only(self.path) as con:
             tables = con.sql("SHOW ALL TABLES").to_df()
             return len(
                 set(PXL_FILE_MANDATOR_TABLES).intersection(
@@ -100,7 +197,7 @@ class PxlFile:
     def metadata(self) -> dict:
         """Read the metadata from the PXL file."""
         try:
-            with connect_duckdb(self.path, read_only=True) as con:
+            with connect_pxl_file_read_only(self.path) as con:
                 metadata = con.sql("SELECT * FROM metadata").fetchone()
                 return json.loads(metadata[0]) if metadata else {}
         except duckdb.CatalogException:
@@ -119,7 +216,7 @@ class PxlFile:
         # imported here because the legacy package imports this module
         from pixelator.pna.pixeldataset.legacy import LegacyPanelAdapter
 
-        with connect_duckdb(self.path, read_only=True) as connection:
+        with connect_pxl_file_read_only(self.path) as connection:
             frames = read_panel_table_frames(connection)
             if frames is None:
                 # Files written before the panel tables existed.
