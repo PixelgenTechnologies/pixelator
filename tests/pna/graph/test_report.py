@@ -1,5 +1,7 @@
 """Copyright © 2024 Pixelgen Technologies AB."""
 
+import pytest
+
 from pixelator.pna.graph.report import GraphSampleReport, GraphStatistics
 
 
@@ -133,6 +135,9 @@ def test_graph_sample_report():
     assert report.reads_output == 1800
     assert report.reads_post_umi_collision_removal == 1950
     assert report.molecules_post_umi_collision_removal == 950
+    # Each read can add two nodes: 1 - 900 / (2 * 1800)
+    assert report.node_saturation == pytest.approx(0.75)
+    assert report.edge_saturation == pytest.approx(0.0)
 
 
 def test_graph_sample_report_to_json(snapshot):

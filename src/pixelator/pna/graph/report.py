@@ -311,26 +311,37 @@ class GraphSampleReport(SampleReport):
         )
 
     @pydantic.computed_field(  # type: ignore
-        description="The redundancy of edge detection. The saturation is calculated as: `1 - # graph edges / # graph reads`",
+        description=(
+            "The redundancy of edge detection in the preliminary components of the "
+            "graph step, calculated as `1 - # graph edges / # graph reads`. Later "
+            "steps (graph-collapse, denoise, sample-calling) can change the "
+            "components, so this does not describe the final cells."
+        ),
         return_type=float,
     )
     @property
-    def edge_saturation(self):
-        """Return the edge saturation."""
+    def edge_saturation(self) -> float:
+        """Return the edge saturation of the preliminary components."""
         if self.reads_output == 0:
             return 0.0
         return 1 - self.edge_count_post_recovery / self.reads_output
 
     @pydantic.computed_field(  # type: ignore
-        description="The redundancy of node detection. The saturation is calculated as: `1 - # graph node / # graph reads`",
+        description=(
+            "The redundancy of node detection in the preliminary components of the "
+            "graph step, calculated as `1 - # graph nodes / (2 * # graph reads)`, "
+            "since each read carries two UMIs and so can add up to two nodes. "
+            "Later steps (graph-collapse, denoise, sample-calling) can change the "
+            "components, so this does not describe the final cells."
+        ),
         return_type=float,
     )
     @property
-    def node_saturation(self):
-        """Return the node saturation."""
+    def node_saturation(self) -> float:
+        """Return the node saturation of the preliminary components."""
         if self.reads_output == 0:
             return 0.0
-        return 1 - self.node_count_post_recovery / self.reads_output
+        return 1 - self.node_count_post_recovery / (2 * self.reads_output)
 
     @pydantic.computed_field(  # type: ignore
         description="The number of reads discarded due to cell size filtering and multiplet recovery.",

@@ -22,11 +22,21 @@ class AggregateSampleReport(SampleReport):
     )
 
     umi1_degree_distribution: dict[int, int] = pydantic.Field(
-        ..., description="The degree distribution of the umi1."
+        ...,
+        description=(
+            "The number of umi1 nodes per degree in the aggregated edgelist, before "
+            "any graph filtering. Use the analysis report for the degree "
+            "distribution of the final cells."
+        ),
     )
 
     umi2_degree_distribution: dict[int, int] = pydantic.Field(
-        ..., description="The degree distribution of the umi2."
+        ...,
+        description=(
+            "The number of umi2 nodes per degree in the aggregated edgelist, before "
+            "any graph filtering. Use the analysis report for the degree "
+            "distribution of the final cells."
+        ),
     )
 
     @pydantic.computed_field(  # type: ignore
