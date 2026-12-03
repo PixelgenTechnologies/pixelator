@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * prefer TMPDIR over /tmp for DuckDB spill ([#553](https://github.com/PixelgenTechnologies/pixelator/issues/553)) ([45a47c4](https://github.com/PixelgenTechnologies/pixelator/commit/45a47c43ec074c3f8ff9159064a2b3a2e00d49c9))
 * **sample-calling:** reject sample names that are not plain file names ([#576](https://github.com/PixelgenTechnologies/pixelator/issues/576)) ([f1ed0eb](https://github.com/PixelgenTechnologies/pixelator/commit/f1ed0eb2fb1c38530847d12689986e8647af672a))
 
+
 ### Performance Improvements
 
 * batch components in graph-collapse. ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542)) ([a24a9c6](https://github.com/PixelgenTechnologies/pixelator/commit/a24a9c6c5f90408e9c451e0f8a92c4a6b8d77ae4))
