@@ -36,6 +36,39 @@ class TestPixelFileWriter:
             )
         assert setting == str(duckdb_tmp.absolute())
 
+    def test_rewriting_edgelist_does_not_grow_the_file(self, tmp_path):
+        """Replacing a table must reuse the old table's space, not add to it."""
+        rng = np.random.default_rng(0)
+        n = 500_000
+        edgelist = pl.DataFrame(
+            {
+                "umi1": rng.integers(0, 2**60, n, dtype=np.uint64),
+                "umi2": rng.integers(0, 2**60, n, dtype=np.uint64),
+                "read_count": rng.integers(1, 100, n, dtype=np.uint32),
+                "marker_1": [f"m{i % 50}" for i in range(n)],
+                "marker_2": [f"m{i % 40}" for i in range(n)],
+                "component": [f"c{i % 100}" for i in range(n)],
+            }
+        )
+        target = tmp_path / "file.pxl"
+        with PixelFileWriter(target) as writer:
+            writer.write_edgelist(edgelist)
+        size_before = target.stat().st_size
+
+        # Same shape as denoise: copy the file, then replace the edgelist.
+        denoised = tmp_path / "denoised.pxl"
+        denoised.write_bytes(target.read_bytes())
+        with PixelFileWriter(denoised) as writer:
+            writer.write_edgelist(edgelist.head(n - 1000))
+            rows = (
+                writer.get_connection()
+                .execute("SELECT count(*) FROM edgelist")
+                .fetchone()[0]
+            )
+
+        assert rows == n - 1000
+        assert denoised.stat().st_size < size_before * 1.2
+
     def test_open_applies_memory_limit_and_threads(self, tmp_path):
         """The writer's DuckDB connection takes the memory limit and thread count."""
         with PixelFileWriter(
