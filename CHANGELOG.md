@@ -15,7 +15,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Features
 
-* batch components in graph-collapse. ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542)) ([a24a9c6](https://github.com/PixelgenTechnologies/pixelator/commit/a24a9c6c5f90408e9c451e0f8a92c4a6b8d77ae4))
 * Bump pixelator-core to 2.0.0 ([#551](https://github.com/PixelgenTechnologies/pixelator/issues/551)) ([4276b84](https://github.com/PixelgenTechnologies/pixelator/commit/4276b840c9647b08a8c3107fa699410359071477))
 * **deps:** bump pixelgen-pixelator-core to 3.0.0 ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542)) ([a24a9c6](https://github.com/PixelgenTechnologies/pixelator/commit/a24a9c6c5f90408e9c451e0f8a92c4a6b8d77ae4))
 * drop support for Python 3.11 ([#547](https://github.com/PixelgenTechnologies/pixelator/issues/547)) ([a4f9ff0](https://github.com/PixelgenTechnologies/pixelator/commit/a4f9ff05c3be866c01b297c76252c03d12f654ff))
