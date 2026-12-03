@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.33.0](https://github.com/PixelgenTechnologies/pixelator/compare/v0.32.1...v0.33.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* compute node degree distribution in analysis and fix graph node saturation ([#582](https://github.com/PixelgenTechnologies/pixelator/issues/582))
+* batch components in graph-collapse. ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542))
+* switch to using marker edge frequencies for calculating expected jcounts ([#539](https://github.com/PixelgenTechnologies/pixelator/issues/539))
+* drop support for Python 3.11 ([#547](https://github.com/PixelgenTechnologies/pixelator/issues/547))
+
+### Features
+
+* Bump pixelator-core to 2.0.0 ([#551](https://github.com/PixelgenTechnologies/pixelator/issues/551)) ([4276b84](https://github.com/PixelgenTechnologies/pixelator/commit/4276b840c9647b08a8c3107fa699410359071477))
+* compute node degree distribution in analysis and fix graph node saturation ([#582](https://github.com/PixelgenTechnologies/pixelator/issues/582)) ([8ab3a53](https://github.com/PixelgenTechnologies/pixelator/commit/8ab3a532b5d047a681a935861bfd35172ef74199))
+* **deps:** bump pixelgen-pixelator-core to 3.0.0 ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542)) ([a24a9c6](https://github.com/PixelgenTechnologies/pixelator/commit/a24a9c6c5f90408e9c451e0f8a92c4a6b8d77ae4))
+* drop support for Python 3.11 ([#547](https://github.com/PixelgenTechnologies/pixelator/issues/547)) ([a4f9ff0](https://github.com/PixelgenTechnologies/pixelator/commit/a4f9ff05c3be866c01b297c76252c03d12f654ff))
+* improve graph diagnostic logs ([#559](https://github.com/PixelgenTechnologies/pixelator/issues/559)) ([7d6cf70](https://github.com/PixelgenTechnologies/pixelator/commit/7d6cf70f056582437acbd905ded2fa8c67049492))
+* remove deprecated amplicon, demux, collapse and combine-collapse ([#546](https://github.com/PixelgenTechnologies/pixelator/issues/546)) ([6de341a](https://github.com/PixelgenTechnologies/pixelator/commit/6de341a945665c309f19688eb823902d364d36fd))
+* support Python 3.14 and use it as the container runtime ([#549](https://github.com/PixelgenTechnologies/pixelator/issues/549)) ([be051da](https://github.com/PixelgenTechnologies/pixelator/commit/be051dad4a62da7bc932e9008de000817b81db51))
+* switch to using marker edge frequencies for calculating expected jcounts ([#539](https://github.com/PixelgenTechnologies/pixelator/issues/539)) ([7417396](https://github.com/PixelgenTechnologies/pixelator/commit/74173960b56f1669c44a47c044782b3d66de5b36))
+
+
+### Bug Fixes
+
+* **annotate:** center query by reference mean in scanpy PCA projection ([#566](https://github.com/PixelgenTechnologies/pixelator/issues/566)) ([b9dae61](https://github.com/PixelgenTechnologies/pixelator/commit/b9dae614dab4138388903727e9a06b1895070489))
+* **cli:** restrict log listener unpickler to block pickle globals ([#562](https://github.com/PixelgenTechnologies/pixelator/issues/562)) ([7cb462e](https://github.com/PixelgenTechnologies/pixelator/commit/7cb462ee39fd4832bc73710725d2e7c77042d7a4))
+* **deps:** bump pixelgen-pixelator-core to 3.0.1 ([#584](https://github.com/PixelgenTechnologies/pixelator/issues/584)) ([f0b9f67](https://github.com/PixelgenTechnologies/pixelator/commit/f0b9f6753358f53f22c31dec95f8738784b3ff67))
+* Increase edgelist read-drop tolerance from 50 percent to 75 percent ([#583](https://github.com/PixelgenTechnologies/pixelator/issues/583)) ([0210a4f](https://github.com/PixelgenTechnologies/pixelator/commit/0210a4f58828ec5a051ed1f89edb0ef1c58d9eff))
+* **layout:** refuse component ids that are not a single path segment ([#575](https://github.com/PixelgenTechnologies/pixelator/issues/575)) ([82963fa](https://github.com/PixelgenTechnologies/pixelator/commit/82963faa5fb2eda6a4541306f1597151c82c0222))
+* **pna:** bind parquet paths in graph-building DuckDB queries ([#579](https://github.com/PixelgenTechnologies/pixelator/issues/579)) ([b33f973](https://github.com/PixelgenTechnologies/pixelator/commit/b33f973dba8625bdd1bbaead321a2a8102e19b2a))
+* **pna:** compute clr and log1p from X on read instead of storing them ([#556](https://github.com/PixelgenTechnologies/pixelator/issues/556)) ([2697e84](https://github.com/PixelgenTechnologies/pixelator/commit/2697e8443411e59da534eea2a7a478a6ea6bfd9c))
+* **pna:** drop marker sequence columns from graph output ([#555](https://github.com/PixelgenTechnologies/pixelator/issues/555)) ([ff2e20d](https://github.com/PixelgenTechnologies/pixelator/commit/ff2e20d3c04743b7b3c696f0df0d8e8f2803ba00))
+* **pna:** quote table and column names read from pxl files before using them in SQL ([#565](https://github.com/PixelgenTechnologies/pixelator/issues/565)) ([7aaac01](https://github.com/PixelgenTechnologies/pixelator/commit/7aaac016e3c32448703acb5d4b1b5dd87ccd4616))
+* **pna:** reuse space when the pxl writer replaces a table ([#585](https://github.com/PixelgenTechnologies/pixelator/issues/585)) ([33ec852](https://github.com/PixelgenTechnologies/pixelator/commit/33ec85281d2c1abc06ecd2298ce6daf5c14b5a9d))
+* prefer TMPDIR over /tmp for DuckDB spill ([#553](https://github.com/PixelgenTechnologies/pixelator/issues/553)) ([45a47c4](https://github.com/PixelgenTechnologies/pixelator/commit/45a47c43ec074c3f8ff9159064a2b3a2e00d49c9))
+* **sample-calling:** reject sample names that are not plain file names ([#576](https://github.com/PixelgenTechnologies/pixelator/issues/576)) ([f1ed0eb](https://github.com/PixelgenTechnologies/pixelator/commit/f1ed0eb2fb1c38530847d12689986e8647af672a))
+
+
+### Performance Improvements
+
+* batch components in graph-collapse. ([#542](https://github.com/PixelgenTechnologies/pixelator/issues/542)) ([a24a9c6](https://github.com/PixelgenTechnologies/pixelator/commit/a24a9c6c5f90408e9c451e0f8a92c4a6b8d77ae4))
+
 ## [0.32.1](https://github.com/PixelgenTechnologies/pixelator/compare/v0.32.0...v0.32.1) (2026-11-16)
 
 
