@@ -1,0 +1,15 @@
+pixelator.pna.analysis.graph_noise_analysis.summarize_node_degrees
+==================================================================
+
+.. py:function:: pixelator.pna.analysis.graph_noise_analysis.summarize_node_degrees(edgelist: polars.LazyFrame | polars.DataFrame) -> pandas.DataFrame
+
+   Summarize the node degree distribution of a component.
+
+   The degree of a node is the number of distinct nodes it shares an edge with.
+   Nodes are counted separately for each node type (``umi1`` and ``umi2``).
+
+   :param edgelist: the edgelist of a component, with ``umi1`` and ``umi2`` columns.
+
+   :returns: a long-format dataframe with the columns ``node_type``, ``degree`` and
+             ``n_nodes``, giving the number of nodes of each type per degree.
+

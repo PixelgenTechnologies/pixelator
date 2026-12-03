@@ -1,0 +1,67 @@
+pixelator.pna.analysis.graph_noise_analysis.DegreeAnalysis
+==========================================================
+
+.. py:class:: pixelator.pna.analysis.graph_noise_analysis.DegreeAnalysis
+
+   Bases: :py:obj:`pixelator.pna.analysis_engine.PerComponentTask`
+
+
+   Compute the node degree distribution of each component.
+
+   Per component, the mean degree of each node type is added to ``adata.obs``
+   as ``umi1_mean_degree`` and ``umi2_mean_degree``. The per-component degree
+   histograms are also summed into a sample-level distribution, available as
+   ``degree_distribution`` once the analysis has been post-processed.
+
+
+   .. py:attribute:: TASK_NAME
+      :value: 'degree'
+
+
+
+   .. py:method:: add_to_pixel_file(data: pandas.DataFrame, pxl_file_target: pixelator.pna.pixeldataset.io.PxlFile) -> None
+
+      Add the mean node degree of each component to adata.obs.
+
+      :param data: the per-component degree histograms of all components.
+      :param pxl_file_target: the PxlFile to add the data to.
+
+
+
+   .. py:attribute:: degree_distribution
+      :type:  pandas.DataFrame | None
+      :value: None
+
+
+
+   .. py:method:: parameters() -> dict[str, Any]
+
+      Return the parameters of the analysis, which has none.
+
+
+
+   .. py:method:: post_process_data(data: pandas.DataFrame) -> pandas.DataFrame
+
+      Sum the per-component histograms into a sample-level distribution.
+
+      The result is stored in ``degree_distribution``, with the columns
+      ``node_type``, ``degree`` and ``n_nodes``. The per-component data is
+      returned unchanged.
+
+      :param data: the per-component degree histograms of all components.
+
+      :returns: the per-component degree histograms.
+
+
+
+   .. py:method:: run_on_component_edgelist(component: polars.LazyFrame, component_id: str) -> pandas.DataFrame
+
+      Compute the node degree histogram of a single component.
+
+      :param component: the edgelist of the component.
+      :param component_id: the id of the component.
+
+      :returns: a long-format dataframe with the columns ``component``, ``node_type``,
+                ``degree`` and ``n_nodes``.
+
+

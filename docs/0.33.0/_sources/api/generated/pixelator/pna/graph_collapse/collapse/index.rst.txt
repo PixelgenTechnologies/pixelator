@@ -1,0 +1,77 @@
+pixelator.pna.graph_collapse.collapse
+=====================================
+
+.. py:module:: pixelator.pna.graph_collapse.collapse
+
+.. autoapi-nested-parse::
+
+   Graph-collapse: rename likely UMI sequencing errors on low-degree nodes, per component.
+
+   A UMI sequencing error is unlikely to recur, so an erroneous UMI typically shows up as a
+   leaf in its component's graph. The Rust binding ``pixelator_core.graph_collapse``
+   searches every node whose degree is at most ``max_degree`` (leaves by default) and finds,
+   for each, the nearest UMI on the same side within a Hamming-distance cutoff,
+   and returns ``(component, original, corrected)`` rows. It does not know markers. Three
+   SQL steps finish the job: drop pairs whose markers differ, rename the remaining
+   original UMIs, and merge edges that are identical after that rename.
+
+   The steps of a batch pass data through temp objects on the DuckDB connection, so
+   their order in ``_collapse_batch`` matters:
+
+   - ``select_batch`` creates the view ``_batch_edges`` and the table ``_batch_components``.
+   - ``store_renames`` creates ``_renames`` from the binding's output.
+   - ``drop_renames_with_different_markers`` narrows ``_renames`` and creates ``_umi_marker``.
+   - ``collapsed_sequences`` reads ``_renames`` and ``_umi_marker``.
+   - ``write_collapsed_edges`` reads ``_batch_edges`` and ``_renames``.
+
+   The batching and input access live in ``batches``, and the binding and SQL steps in
+   ``renames``.
+
+   The input edgelist is processed in batches of whole components and written to a new
+   pxl file as it goes, so memory follows the batch size rather than the file size. Every
+   step works within one component: a rename only applies to the component it was found
+   in, and the marker check only looks at markers recorded in that component.
+
+   Copyright © 2026 Pixelgen Technologies AB.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.collapse.logger
+
+
+Classes
+-------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/graph_collapse/collapse/GraphCollapseResult
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.collapse.GraphCollapseResult
+
+
+Functions
+---------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/graph_collapse/collapse/run_graph_collapse
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.collapse.run_graph_collapse
+
+
+Module Contents
+---------------
+
+.. py:data:: logger
+

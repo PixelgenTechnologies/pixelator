@@ -1,0 +1,9 @@
+pixelator.pna.graph_collapse.batches.detach_input
+=================================================
+
+.. py:function:: pixelator.pna.graph_collapse.batches.detach_input(con: duckdb.DuckDBPyConnection) -> None
+
+   Drop ``_batch_edges`` and detach the input.
+
+   The view reads from the input, so it has to go before the input is detached.
+

@@ -1,0 +1,10 @@
+pixelator.pna.graph_collapse.renames.store_renames
+==================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.store_renames(con: duckdb.DuckDBPyConnection, renames: dict) -> None
+
+   Store the binding's renames in ``_renames``, with component names.
+
+   :param con: Connection with the ``_batch_components`` table of the batch.
+   :param renames: The renames returned by ``search_renames``.
+

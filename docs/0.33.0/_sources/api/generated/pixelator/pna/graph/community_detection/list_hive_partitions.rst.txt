@@ -1,0 +1,12 @@
+pixelator.pna.graph.community_detection.list_hive_partitions
+============================================================
+
+.. py:function:: pixelator.pna.graph.community_detection.list_hive_partitions(hive_partitioned_edgelist_path: pathlib.Path) -> list[pathlib.Path]
+
+   List the component partitions of a hive-partitioned edgelist.
+
+   :param hive_partitioned_edgelist_path: Path to the edgelist partitioned by ``component``.
+
+   :returns: The ``component=<id>`` partition directories, or an empty list if there are none or
+             the path does not exist.
+

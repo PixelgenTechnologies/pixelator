@@ -1,0 +1,34 @@
+pixelator.pna.analysis.report.DegreeReport
+==========================================
+
+.. py:class:: pixelator.pna.analysis.report.DegreeReport(/, **data: Any)
+
+   Bases: :py:obj:`pydantic.BaseModel`
+
+
+   Model for report data returned by the node degree analysis.
+
+
+   .. py:attribute:: median_umi1_mean_degree
+      :type:  float
+      :value: None
+
+
+
+   .. py:attribute:: median_umi2_mean_degree
+      :type:  float
+      :value: None
+
+
+
+   .. py:attribute:: umi1_degree_distribution
+      :type:  dict[int, int]
+      :value: None
+
+
+
+   .. py:attribute:: umi2_degree_distribution
+      :type:  dict[int, int]
+      :value: None
+
+

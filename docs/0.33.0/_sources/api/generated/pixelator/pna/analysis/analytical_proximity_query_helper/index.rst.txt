@@ -1,0 +1,50 @@
+pixelator.pna.analysis.analytical_proximity_query_helper
+========================================================
+
+.. py:module:: pixelator.pna.analysis.analytical_proximity_query_helper
+
+.. autoapi-nested-parse::
+
+   Module for constructing analytical proximity sql queries.
+
+   The expected join counts are calculated analytically under an edge-level null
+   model: the `marker_1` labels and the `marker_2` labels are independently shuffled
+   across the edges of each component, keeping the number of edges per marker on
+   each side fixed. Since the marker frequencies are taken over edges rather than
+   over nodes, markers whose nodes have a higher average degree get a
+   correspondingly higher expected join count.
+
+   Copyright © 2026 Pixelgen Technologies AB
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   pixelator.pna.analysis.analytical_proximity_query_helper.DEFAULT_MIN_STD
+
+
+Functions
+---------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/analysis/analytical_proximity_query_helper/add_join_count_p
+   /api/generated/pixelator/pna/analysis/analytical_proximity_query_helper/jcs_with_analytical_stats
+
+.. autoapisummary::
+
+   pixelator.pna.analysis.analytical_proximity_query_helper.add_join_count_p
+   pixelator.pna.analysis.analytical_proximity_query_helper.jcs_with_analytical_stats
+
+
+Module Contents
+---------------
+
+.. py:data:: DEFAULT_MIN_STD
+   :value: 1.0
+
+

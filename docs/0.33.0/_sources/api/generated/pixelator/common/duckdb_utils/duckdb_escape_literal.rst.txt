@@ -1,0 +1,16 @@
+pixelator.common.duckdb_utils.duckdb_escape_literal
+===================================================
+
+.. py:function:: pixelator.common.duckdb_utils.duckdb_escape_literal(value: str | pathlib.Path) -> str
+
+   Escape ``value`` for interpolation inside a single-quoted DuckDB string literal.
+
+   Bind values as parameters wherever DuckDB allows it. Use this only where it
+   does not, such as a ``COPY ... TO`` target, an ``ATTACH`` path, or a ``SET``
+   value, and wrap the returned string in single quotes (``f"'{duckdb_escape_literal(v)}'"``).
+   In DuckDB's standard strings a single quote is escaped by doubling it and
+   backslashes are literal.
+
+   :raises ValueError: If ``value`` contains a NUL character, which DuckDB treats as
+       the end of the SQL text.
+

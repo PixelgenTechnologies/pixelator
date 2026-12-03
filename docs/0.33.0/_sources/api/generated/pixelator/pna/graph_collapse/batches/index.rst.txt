@@ -1,0 +1,53 @@
+pixelator.pna.graph_collapse.batches
+====================================
+
+.. py:module:: pixelator.pna.graph_collapse.batches
+
+.. autoapi-nested-parse::
+
+   Batching of the input edgelist for graph-collapse, and access to the input file.
+
+   The input pxl file is attached read-only to the output's DuckDB connection under
+   ``SOURCE``. Its components are grouped into batches of consecutive components, and
+   ``select_batch`` exposes one batch at a time as the temp view ``_batch_edges``.
+
+   Copyright © 2026 Pixelgen Technologies AB.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.batches.SOURCE
+
+
+Functions
+---------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/graph_collapse/batches/attach_input
+   /api/generated/pixelator/pna/graph_collapse/batches/component_sizes
+   /api/generated/pixelator/pna/graph_collapse/batches/detach_input
+   /api/generated/pixelator/pna/graph_collapse/batches/plan_component_batches
+   /api/generated/pixelator/pna/graph_collapse/batches/select_batch
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.batches.attach_input
+   pixelator.pna.graph_collapse.batches.component_sizes
+   pixelator.pna.graph_collapse.batches.detach_input
+   pixelator.pna.graph_collapse.batches.plan_component_batches
+   pixelator.pna.graph_collapse.batches.select_batch
+
+
+Module Contents
+---------------
+
+.. py:data:: SOURCE
+   :value: 'collapse_input'
+
+

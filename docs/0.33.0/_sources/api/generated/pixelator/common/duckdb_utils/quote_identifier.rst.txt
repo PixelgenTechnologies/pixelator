@@ -1,0 +1,13 @@
+pixelator.common.duckdb_utils.quote_identifier
+==============================================
+
+.. py:function:: pixelator.common.duckdb_utils.quote_identifier(name: str) -> str
+
+   Return ``name`` as a quoted DuckDB identifier.
+
+   Use it for every identifier that is not a literal in the code, such as the
+   table and column names read from a file's catalog.
+
+   :raises ValueError: If ``name`` contains a NUL character, which DuckDB treats as
+       the end of the SQL text.
+

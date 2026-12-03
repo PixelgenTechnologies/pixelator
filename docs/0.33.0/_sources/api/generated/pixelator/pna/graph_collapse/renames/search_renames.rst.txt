@@ -1,0 +1,13 @@
+pixelator.pna.graph_collapse.renames.search_renames
+===================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.search_renames(edges: dict[str, numpy.ndarray], params: CollapseParams) -> tuple[dict, dict]
+
+   Run the binding on the edges of a batch.
+
+   :param edges: The output of ``fetch_batch_edges``.
+   :param params: The binding settings.
+
+   :returns: The binding's ``(component_id, original, corrected)`` columns and its
+             stats for the batch.
+

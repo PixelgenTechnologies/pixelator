@@ -1,0 +1,7 @@
+pixelator.common.duckdb_utils.qualified_name
+============================================
+
+.. py:function:: pixelator.common.duckdb_utils.qualified_name(*parts: str) -> str
+
+   Return ``parts`` (e.g. database, schema, table) as a quoted dotted name.
+

@@ -1,0 +1,16 @@
+pixelator.pna.graph_collapse.batches.plan_component_batches
+===========================================================
+
+.. py:function:: pixelator.pna.graph_collapse.batches.plan_component_batches(component_sizes: list[tuple[str, int]], batch_edges: int) -> list[list[str]]
+
+   Group consecutive components into batches of about ``batch_edges`` edges.
+
+   A batch is closed as soon as it reaches ``batch_edges``, so a component with
+   more edges than that ends up in a batch of its own.
+
+   :param component_sizes: ``(component, number of edges)`` pairs, in the order the
+                           batches should follow.
+   :param batch_edges: Number of edges a batch is filled to.
+
+   :returns: The component names of each batch, in order.
+

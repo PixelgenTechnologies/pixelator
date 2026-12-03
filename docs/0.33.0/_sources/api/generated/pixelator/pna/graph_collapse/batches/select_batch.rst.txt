@@ -1,0 +1,11 @@
+pixelator.pna.graph_collapse.batches.select_batch
+=================================================
+
+.. py:function:: pixelator.pna.graph_collapse.batches.select_batch(con: duckdb.DuckDBPyConnection, source_table: str, components: list[str]) -> None
+
+   Point ``_batch_edges`` at the rows of ``components`` and number the components.
+
+   ``components`` must be consecutive in component order, so a range filter
+   selects exactly their rows. The edgelist is stored sorted by component, so
+   DuckDB uses the row-group min/max statistics to read only those rows.
+

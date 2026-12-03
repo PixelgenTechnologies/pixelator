@@ -1,0 +1,12 @@
+pixelator.pna.graph_collapse.renames.fetch_batch_edges
+======================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.fetch_batch_edges(con: duckdb.DuckDBPyConnection) -> dict[str, numpy.ndarray]
+
+   Read the UMIs and component numbers of ``_batch_edges`` as numpy arrays.
+
+   :param con: Connection with an ``_batch_edges`` relation and a
+               ``_batch_components`` table that numbers its components.
+
+   :returns: The ``umi1``, ``umi2`` and ``component_id`` columns.
+

@@ -1,0 +1,55 @@
+pixelator.pna.graph_collapse.renames
+====================================
+
+.. py:module:: pixelator.pna.graph_collapse.renames
+
+.. autoapi-nested-parse::
+
+   The steps that find and apply renames for one batch of components.
+
+   The binding is called on the UMIs of ``_batch_edges``, and the SQL steps work on the
+   ``_renames`` table it fills. See the ``collapse`` module for how the steps are chained
+   and which temp objects they pass to each other.
+
+   Copyright © 2026 Pixelgen Technologies AB.
+
+
+
+Classes
+-------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/graph_collapse/renames/CollapseParams
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.renames.CollapseParams
+
+
+Functions
+---------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/pna/graph_collapse/renames/collapsed_sequences
+   /api/generated/pixelator/pna/graph_collapse/renames/decode_umi
+   /api/generated/pixelator/pna/graph_collapse/renames/drop_renames_with_different_markers
+   /api/generated/pixelator/pna/graph_collapse/renames/fetch_batch_edges
+   /api/generated/pixelator/pna/graph_collapse/renames/search_renames
+   /api/generated/pixelator/pna/graph_collapse/renames/store_renames
+   /api/generated/pixelator/pna/graph_collapse/renames/write_collapsed_edges
+
+.. autoapisummary::
+
+   pixelator.pna.graph_collapse.renames.collapsed_sequences
+   pixelator.pna.graph_collapse.renames.decode_umi
+   pixelator.pna.graph_collapse.renames.drop_renames_with_different_markers
+   pixelator.pna.graph_collapse.renames.fetch_batch_edges
+   pixelator.pna.graph_collapse.renames.search_renames
+   pixelator.pna.graph_collapse.renames.store_renames
+   pixelator.pna.graph_collapse.renames.write_collapsed_edges
+
+

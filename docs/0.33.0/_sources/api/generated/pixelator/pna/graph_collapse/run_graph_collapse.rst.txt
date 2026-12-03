@@ -1,0 +1,36 @@
+pixelator.pna.graph_collapse.run_graph_collapse
+===============================================
+
+.. py:function:: pixelator.pna.graph_collapse.run_graph_collapse(input_pxl_file: pixelator.pna.pixeldataset.io.PxlFile, output_path: pathlib.Path, *, n_threads: int, bfs_distance: int, hamming_threshold: int, umi1_length: int, umi2_length: int, max_degree: int = 1, report_collapsed_sequences: bool = False, memory_limit: int | None = None, temp_directory: str | pathlib.Path | None = None, batch_edges: int = DEFAULT_BATCH_EDGES) -> GraphCollapseResult
+
+   Collapse the edgelist of ``input_pxl_file`` into a new pxl file at ``output_path``.
+
+   The output starts empty, with the input's metadata and panel. The input's
+   components are processed in batches of about ``batch_edges`` edges, in
+   component order: the binding finds the renames, pairs with different
+   markers are dropped, and the renamed and merged edges are appended to the
+   output edgelist. Finally the output's AnnData is rebuilt from the collapsed
+   edgelist. Tables other than these (e.g. layouts) are not carried over, as
+   the collapse makes them stale.
+
+   :param input_pxl_file: The pxl file to collapse. It is not modified.
+   :param output_path: Where the collapsed pxl file is written. An existing file
+                       is replaced.
+   :param n_threads: Passed to the binding as ``n_threads``, and DuckDB's thread count.
+   :param bfs_distance: Passed to the binding as ``bfs_threshold``.
+   :param hamming_threshold: Passed to the binding as ``hamming_threshold``.
+   :param umi1_length: Nucleotide length used to decode a renamed UMI seen as umi1.
+   :param umi2_length: Nucleotide length used to decode a renamed UMI seen only as umi2.
+   :param max_degree: Passed to the binding as ``max_degree``. Nodes with a higher
+                      degree are not searched. The default, 1, investigates only leaves.
+   :param report_collapsed_sequences: Decode each kept rename into nucleotide
+                                      sequences. Off unless the CLI is writing the collapsed-sequence TSV.
+   :param memory_limit: Soft memory limit in bytes for DuckDB. When set, DuckDB
+                        spills to disk once the limit is reached. The native search is not
+                        covered by it; its memory follows ``batch_edges``.
+   :param temp_directory: DuckDB spill directory. Defaults to
+                          ``PIXELATOR_DUCKDB_TEMP_DIR`` or ``/tmp``.
+   :param batch_edges: Number of edges a batch of components is filled to.
+
+   :returns: Counts and, when requested, the collapsed-sequence rows.
+

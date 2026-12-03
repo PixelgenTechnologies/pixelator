@@ -1,0 +1,19 @@
+pixelator.common.utils.validate_output_name
+===========================================
+
+.. py:function:: pixelator.common.utils.validate_output_name(name: object, kind: str = 'sample name') -> str
+
+   Check that ``name`` can be used as the start of an output file name.
+
+   The name must be a single file name made of ASCII letters, digits, ``.``,
+   ``_`` and ``-``, and must not start with a dot. Path separators, ``..``
+   segments and absolute paths are rejected, so joining the name onto an
+   output directory always gives a file directly inside that directory.
+
+   :param name: the user-supplied name
+   :param kind: what the name is, used in the error message
+
+   :returns: the name as a string
+
+   :raises ValueError: if the name is missing or contains anything else
+

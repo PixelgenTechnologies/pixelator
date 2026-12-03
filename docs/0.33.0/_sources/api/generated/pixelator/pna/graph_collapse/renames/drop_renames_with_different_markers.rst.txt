@@ -1,0 +1,18 @@
+pixelator.pna.graph_collapse.renames.drop_renames_with_different_markers
+========================================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.drop_renames_with_different_markers(con: duckdb.DuckDBPyConnection) -> None
+
+   Delete ``_renames`` rows whose original and corrected UMI markers differ.
+
+   ``marker_1`` is the marker of ``umi1`` and ``marker_2`` is the marker of
+   ``umi2``. A pair is removed when any marker recorded for the original UMI
+   in its component differs from any marker recorded for the corrected UMI in
+   that component. Only the UMIs in ``_renames`` are looked up.
+
+   Also leaves ``_umi_marker`` with the component, UMI, marker and side
+   (``'umi1'`` or ``'umi2'``) of every UMI in ``_renames``.
+
+   :param con: Connection with an ``_batch_edges`` relation and a ``_renames`` table
+               of ``component``, ``original`` and ``corrected``.
+

@@ -1,0 +1,57 @@
+pixelator.pna.graph_collapse.GraphCollapseResult
+================================================
+
+.. py:class:: pixelator.pna.graph_collapse.GraphCollapseResult
+
+   Counts of a collapse, for one batch or for the whole run.
+
+   ``component_count``, ``nodes_considered``, ``targets_found`` and the two
+   distributions come from the binding. ``targets_found`` and the
+   distributions describe the matches the search kept, before pairs with
+   different markers are dropped, so ``nodes_collapsed`` can be smaller.
+   A new instance is an empty result, which ``merge`` adds batches to.
+
+
+   .. py:attribute:: bfs_distance_distribution
+      :type:  dict[int, int]
+
+
+   .. py:attribute:: collapsed_sequences
+      :type:  list[dict]
+      :value: []
+
+
+
+   .. py:attribute:: component_count
+      :type:  int
+      :value: 0
+
+
+
+   .. py:attribute:: hamming_distance_distribution
+      :type:  dict[int, int]
+
+
+   .. py:method:: merge(other: GraphCollapseResult) -> None
+
+      Add the counts of ``other`` to this result, and append its sequences.
+
+
+
+   .. py:attribute:: nodes_collapsed
+      :type:  int
+      :value: 0
+
+
+
+   .. py:attribute:: nodes_considered
+      :type:  int
+      :value: 0
+
+
+
+   .. py:attribute:: targets_found
+      :type:  int
+      :value: 0
+
+

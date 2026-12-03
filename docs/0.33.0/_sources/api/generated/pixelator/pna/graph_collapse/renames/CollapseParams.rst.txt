@@ -1,0 +1,31 @@
+pixelator.pna.graph_collapse.renames.CollapseParams
+===================================================
+
+.. py:class:: pixelator.pna.graph_collapse.renames.CollapseParams
+
+   The settings of the binding's search.
+
+   :ivar n_threads: Passed to the binding as ``n_threads``.
+   :ivar bfs_distance: Passed to the binding as ``bfs_threshold``.
+   :ivar hamming_threshold: Passed to the binding as ``hamming_threshold``.
+   :ivar max_degree: Passed to the binding as ``max_degree``. Nodes with a higher
+                     degree are not searched.
+
+
+
+
+   .. py:attribute:: bfs_distance
+      :type:  int
+
+
+   .. py:attribute:: hamming_threshold
+      :type:  int
+
+
+   .. py:attribute:: max_degree
+      :type:  int
+
+
+   .. py:attribute:: n_threads
+      :type:  int
+

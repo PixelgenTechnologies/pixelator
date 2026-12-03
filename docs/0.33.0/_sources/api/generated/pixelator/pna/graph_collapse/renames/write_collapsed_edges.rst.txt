@@ -1,0 +1,21 @@
+pixelator.pna.graph_collapse.renames.write_collapsed_edges
+==========================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.write_collapsed_edges(con: duckdb.DuckDBPyConnection, target_table: str = 'edgelist') -> None
+
+   Rename ``_batch_edges`` by ``_renames`` and append it to ``target_table``.
+
+   Each original UMI in ``_renames`` is replaced by its corrected UMI, on both
+   ends, within its own component. Rows that then share every non-count column
+   are merged, summing ``read_count``, ``uei_count``, and
+   ``corrected_read_count`` (when present). The same UMIs with a different
+   marker stay separate, as do the same UMIs in a different component.
+
+   Rows are appended sorted by component and markers, the order every pxl
+   edgelist is stored in. Batches follow component order, so the whole table
+   stays sorted.
+
+   :param con: Connection with an ``_batch_edges`` relation, a ``_renames`` table
+               and ``target_table``, which has the same columns as ``_batch_edges``.
+   :param target_table: Table the merged rows are appended to.
+

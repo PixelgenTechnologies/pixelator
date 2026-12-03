@@ -1,0 +1,7 @@
+pixelator.pna.graph_collapse.batches.component_sizes
+====================================================
+
+.. py:function:: pixelator.pna.graph_collapse.batches.component_sizes(con: duckdb.DuckDBPyConnection) -> list[tuple[str, int]]
+
+   Return ``(component, number of edges)`` of the attached input, in component order.
+

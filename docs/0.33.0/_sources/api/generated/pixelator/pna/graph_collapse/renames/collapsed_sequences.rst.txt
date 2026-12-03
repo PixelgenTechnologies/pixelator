@@ -1,0 +1,15 @@
+pixelator.pna.graph_collapse.renames.collapsed_sequences
+========================================================
+
+.. py:function:: pixelator.pna.graph_collapse.renames.collapsed_sequences(con: duckdb.DuckDBPyConnection, umi1_length: int, umi2_length: int) -> list[dict]
+
+   Decode the kept renames of ``_renames`` into nucleotide sequences.
+
+   :param con: Connection with the ``_renames`` and ``_umi_marker`` tables that
+               ``drop_renames_with_different_markers`` leaves.
+   :param umi1_length: Nucleotide length used to decode a renamed UMI seen as umi1.
+   :param umi2_length: Nucleotide length used to decode a renamed UMI seen only as umi2.
+
+   :returns: One ``component``, ``original_sequence`` and ``corrected_sequence`` record
+             per rename.
+

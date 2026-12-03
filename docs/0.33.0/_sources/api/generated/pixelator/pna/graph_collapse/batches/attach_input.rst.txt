@@ -1,0 +1,15 @@
+pixelator.pna.graph_collapse.batches.attach_input
+=================================================
+
+.. py:function:: pixelator.pna.graph_collapse.batches.attach_input(writer: pixelator.pna.pixeldataset.io.PixelFileWriter, input_pxl_file: pixelator.pna.pixeldataset.io.PxlFile) -> duckdb.DuckDBPyConnection
+
+   Attach the input and create an empty ``edgelist`` with its columns.
+
+   The empty table keeps the input's column types, which the collapsed rows
+   are appended to as they are.
+
+   :param writer: The writer of the output pxl file.
+   :param input_pxl_file: The pxl file to collapse, attached read-only as ``SOURCE``.
+
+   :returns: The writer's connection.
+

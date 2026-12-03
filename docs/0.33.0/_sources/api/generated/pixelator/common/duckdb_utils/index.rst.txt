@@ -1,0 +1,64 @@
+pixelator.common.duckdb_utils
+=============================
+
+.. py:module:: pixelator.common.duckdb_utils
+
+.. autoapi-nested-parse::
+
+   Shared DuckDB connection and SQL identifier helpers for Pixelator.
+
+   ``connect_duckdb`` and ``resolve_duckdb_temp_dir`` ensure DuckDB's spill
+   (``temp_directory``) location is always set explicitly. DuckDB otherwise
+   defaults the spill location to a directory next to the database file, which
+   fails when the ``.pxl`` file lives on a networked filesystem (e.g. Fusion/S3).
+
+   ``quote_identifier`` and ``qualified_name`` quote dynamic SQL identifiers (such
+   as table, schema, and column names read from a ``.pxl`` file) before they are
+   interpolated into DuckDB queries. ``duckdb_escape_literal`` escapes string
+   values, such as file paths, for interpolation inside single-quoted SQL literals
+   where DuckDB cannot bind them as parameters.
+
+   Copyright © 2025 Pixelgen Technologies AB.
+
+
+
+Attributes
+----------
+
+.. autoapisummary::
+
+   pixelator.common.duckdb_utils.DEFAULT_DUCKDB_TEMP_DIR
+
+
+Functions
+---------
+
+.. toctree::
+   :hidden:
+
+   /api/generated/pixelator/common/duckdb_utils/connect_duckdb
+   /api/generated/pixelator/common/duckdb_utils/duckdb_escape_literal
+   /api/generated/pixelator/common/duckdb_utils/get_duckdb_max_temp_dir_size_from_env
+   /api/generated/pixelator/common/duckdb_utils/get_duckdb_temp_dir_from_env
+   /api/generated/pixelator/common/duckdb_utils/get_duckdb_threads_from_env
+   /api/generated/pixelator/common/duckdb_utils/qualified_name
+   /api/generated/pixelator/common/duckdb_utils/quote_identifier
+   /api/generated/pixelator/common/duckdb_utils/resolve_duckdb_temp_dir
+
+.. autoapisummary::
+
+   pixelator.common.duckdb_utils.connect_duckdb
+   pixelator.common.duckdb_utils.duckdb_escape_literal
+   pixelator.common.duckdb_utils.get_duckdb_max_temp_dir_size_from_env
+   pixelator.common.duckdb_utils.get_duckdb_temp_dir_from_env
+   pixelator.common.duckdb_utils.get_duckdb_threads_from_env
+   pixelator.common.duckdb_utils.qualified_name
+   pixelator.common.duckdb_utils.quote_identifier
+   pixelator.common.duckdb_utils.resolve_duckdb_temp_dir
+
+
+Module Contents
+---------------
+
+.. py:data:: DEFAULT_DUCKDB_TEMP_DIR
+
