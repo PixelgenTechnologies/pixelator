@@ -139,9 +139,16 @@ class PixelFileWriter:
         # pruning but make Parquet exported from the table considerably smaller.
         sort_keys = [c for c in ("component", "marker_1", "marker_2") if c in columns]
         order_by = f"ORDER BY {', '.join(sort_keys)}" if "component" in columns else ""
+        # Drop and checkpoint before creating. With CREATE OR REPLACE the new
+        # table is written while the old one still holds its blocks, and DuckDB
+        # never shrinks the file, so replacing a large table (e.g. the edgelist
+        # in denoise) leaves the old copy behind as free space and about
+        # doubles the file size. The source is parquet, so nothing is lost.
+        self._connection.sql(f"DROP TABLE IF EXISTS {table_name}")
+        self._connection.sql("CHECKPOINT")
         self._connection.sql(
             f"""
-            CREATE OR REPLACE TABLE {table_name} AS
+            CREATE TABLE {table_name} AS
             SELECT * FROM read_parquet($parquet_file)
             {order_by};
             """,
