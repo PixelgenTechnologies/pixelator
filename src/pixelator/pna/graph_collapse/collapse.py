@@ -3,8 +3,8 @@
 A UMI sequencing error is unlikely to recur, so an erroneous UMI typically shows up as a
 leaf in its component's graph. The Rust binding ``pixelator_core.graph_collapse``
 searches every node whose degree is at most ``max_degree`` (leaves by default) and finds,
-for each, the nearest UMI on the same side within a Hamming-distance cutoff,
-and returns ``(component, original, corrected)`` rows. It does not know markers. Three
+for each, the nearest UMI on the same side within a distance cutoff (Levenshtein
+by default, or Hamming), and returns ``(component, original, corrected)`` rows. It does not know markers. Three
 SQL steps finish the job: drop pairs whose markers differ, rename the remaining
 original UMIs, and merge edges that are identical after that rename.
 
@@ -90,7 +90,7 @@ class GraphCollapseResult:
     nodes_considered: int = 0
     targets_found: int = 0
     bfs_distance_distribution: dict[int, int] = field(default_factory=dict)
-    hamming_distance_distribution: dict[int, int] = field(default_factory=dict)
+    umi_distance_distribution: dict[int, int] = field(default_factory=dict)
     nodes_collapsed: int = 0
     collapsed_sequences: list[dict] = field(default_factory=list)
 
@@ -102,8 +102,8 @@ class GraphCollapseResult:
         self.bfs_distance_distribution = _merged_counts(
             self.bfs_distance_distribution, other.bfs_distance_distribution
         )
-        self.hamming_distance_distribution = _merged_counts(
-            self.hamming_distance_distribution, other.hamming_distance_distribution
+        self.umi_distance_distribution = _merged_counts(
+            self.umi_distance_distribution, other.umi_distance_distribution
         )
         self.nodes_collapsed += other.nodes_collapsed
         self.collapsed_sequences.extend(other.collapsed_sequences)
@@ -150,7 +150,7 @@ def _collapse_batch(
         nodes_considered=stats["nodes_considered"],
         targets_found=stats["targets_found"],
         bfs_distance_distribution=stats["bfs_distance_distribution"],
-        hamming_distance_distribution=stats["hamming_distance_distribution"],
+        umi_distance_distribution=stats["umi_distance_distribution"],
         nodes_collapsed=nodes_collapsed,
         collapsed_sequences=sequences,
     )

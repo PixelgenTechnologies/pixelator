@@ -302,4 +302,4 @@ def test_levenshtein_metric_finds_an_indel_rename():
 
     pairs, stats = renames_with("levenshtein")
     assert pairs == [(umi_l, umi_h)]
-    assert stats["hamming_distance_distribution"] == {2: 1}
+    assert stats["umi_distance_distribution"] == {2: 1}

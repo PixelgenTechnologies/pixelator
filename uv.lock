@@ -1533,7 +1533,7 @@ requires-dist = [
     { name = "numba", specifier = ">=0.56.4" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
     { name = "pandas", specifier = ">=2.0.0,<3.0.0" },
-    { name = "pixelgen-pixelator-core", git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d" },
+    { name = "pixelgen-pixelator-core", git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=9305e1541f8a5ab95c645f33cc4e8983323b4928" },
     { name = "polars", specifier = ">=1.0.0,<2.0.0" },
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2.12.4,<3.0" },
@@ -1575,7 +1575,7 @@ docs = [
 [[package]]
 name = "pixelgen-pixelator-core"
 version = "3.0.1"
-source = { git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d#ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d" }
+source = { git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=9305e1541f8a5ab95c645f33cc4e8983323b4928#9305e1541f8a5ab95c645f33cc4e8983323b4928" }
 
 [[package]]
 name = "platformdirs"

@@ -197,7 +197,7 @@ def graph_collapse(
             bfs_distance_distribution={},
             distance_metric=distance_metric,
             distance_threshold=distance_threshold,
-            hamming_distance_distribution={},
+            umi_distance_distribution={},
             nodes_collapsed=0,
             status="failed",
             null_reason=exc.reason,
@@ -253,7 +253,7 @@ def graph_collapse(
         bfs_distance_distribution=result.bfs_distance_distribution,
         distance_metric=distance_metric,
         distance_threshold=distance_threshold,
-        hamming_distance_distribution=result.hamming_distance_distribution,
+        umi_distance_distribution=result.umi_distance_distribution,
         nodes_collapsed=result.nodes_collapsed,
         collapsed_sequences_file=(
             str(collapsed_sequences_file) if collapsed_sequences_file else None

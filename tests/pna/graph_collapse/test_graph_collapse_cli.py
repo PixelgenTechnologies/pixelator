@@ -57,15 +57,14 @@ def test_graph_collapse_cli_run(graph_pxl_file):
             sum(report["bfs_distance_distribution"].values()) == report["targets_found"]
         )
         assert (
-            sum(report["hamming_distance_distribution"].values())
-            == report["targets_found"]
+            sum(report["umi_distance_distribution"].values()) == report["targets_found"]
         )
         bfs_distances = [int(d) for d in report["bfs_distance_distribution"]]
         assert bfs_distances == sorted(bfs_distances)
         assert all(d >= 2 and d % 2 == 0 for d in bfs_distances)
-        hamming_distances = [int(d) for d in report["hamming_distance_distribution"]]
-        assert hamming_distances == sorted(hamming_distances)
-        assert all(1 <= d <= 2 for d in hamming_distances)
+        umi_distances = [int(d) for d in report["umi_distance_distribution"]]
+        assert umi_distances == sorted(umi_distances)
+        assert all(1 <= d <= 2 for d in umi_distances)
         assert report["umis_output"] <= report["umis_input"]
         assert report["umis_input"] - report["umis_output"] == report["nodes_collapsed"]
         # The fraction is over all nodes in the input graph, not only the searched ones.
@@ -222,7 +221,7 @@ def test_graph_collapse_cli_distance_threshold_zero_collapses_nothing(graph_pxl_
         )
         assert report["targets_found"] == 0
         assert report["bfs_distance_distribution"] == {}
-        assert report["hamming_distance_distribution"] == {}
+        assert report["umi_distance_distribution"] == {}
         assert report["nodes_collapsed"] == 0
         assert report["umis_output"] == report["umis_input"]
 
@@ -294,12 +293,8 @@ def test_graph_collapse_cli_distance_options(
     assert report["distance_metric"] == metric
     assert report["distance_threshold"] == threshold
     assert report["targets_found"] > 0
-    assert (
-        sum(report["hamming_distance_distribution"].values()) == report["targets_found"]
-    )
-    assert all(
-        1 <= int(d) <= threshold for d in report["hamming_distance_distribution"]
-    )
+    assert sum(report["umi_distance_distribution"].values()) == report["targets_found"]
+    assert all(1 <= int(d) <= threshold for d in report["umi_distance_distribution"])
     assert report["umis_input"] - report["umis_output"] == report["nodes_collapsed"]
     assert report["reads_output"] == report["reads_input"]
 

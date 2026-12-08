@@ -90,7 +90,7 @@ docs = [
 # Remove this table, and the Rust toolchain in containers/base.Dockerfile, and pin the
 # released version in `dependencies` instead.
 [tool.uv.sources]
-pixelgen-pixelator-core = { git = "https://github.com/PixelgenTechnologies/pixelator-core", rev = "ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d", subdirectory = "packages/python_bindings" }
+pixelgen-pixelator-core = { git = "https://github.com/PixelgenTechnologies/pixelator-core", rev = "9305e1541f8a5ab95c645f33cc4e8983323b4928", subdirectory = "packages/python_bindings" }
 
 
 [project.scripts]
