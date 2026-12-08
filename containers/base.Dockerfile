@@ -12,6 +12,11 @@ FROM runtime-base AS build-pixelator
 # git is needed by hatch-vcs to derive the package version
 RUN microdnf install -y git && microdnf clean all
 
+# TODO: Temporary, while pyproject.toml takes pixelgen-pixelator-core from a git commit
+# instead of a released wheel. uv builds it from source with maturin, which needs Rust
+# and a C toolchain. Remove together with [tool.uv.sources] in pyproject.toml.
+RUN microdnf install -y gcc cargo && microdnf clean all
+
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /bin/uv
 
 # Pin the patch so the image does not float when uv's default 3.14 moves.

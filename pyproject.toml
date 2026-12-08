@@ -84,6 +84,14 @@ docs = [
     "sphinx-design>=0.6.1",
 ]
 
+# TODO: Temporary, until the graph-collapse distance metric in pixelator-core
+# (https://github.com/PixelgenTechnologies/pixelator-core/pull/86) is released.
+# uv builds the binding from this commit with maturin, which needs a Rust toolchain.
+# Remove this table, and the Rust toolchain in containers/base.Dockerfile, and pin the
+# released version in `dependencies` instead.
+[tool.uv.sources]
+pixelgen-pixelator-core = { git = "https://github.com/PixelgenTechnologies/pixelator-core", rev = "ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d", subdirectory = "packages/python_bindings" }
+
 
 [project.scripts]
 pixelator = "pixelator.cli:main_cli"

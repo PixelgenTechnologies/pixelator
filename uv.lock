@@ -1533,7 +1533,7 @@ requires-dist = [
     { name = "numba", specifier = ">=0.56.4" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
     { name = "pandas", specifier = ">=2.0.0,<3.0.0" },
-    { name = "pixelgen-pixelator-core", specifier = ">=3.0.1,<4" },
+    { name = "pixelgen-pixelator-core", git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d" },
     { name = "polars", specifier = ">=1.0.0,<2.0.0" },
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2.12.4,<3.0" },
@@ -1575,24 +1575,7 @@ docs = [
 [[package]]
 name = "pixelgen-pixelator-core"
 version = "3.0.1"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/76/19/896074bc45465d102e5e9a7a96d82112a5157e9fb83582d878228a0834de/pixelgen_pixelator_core-3.0.1-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:8fe409bae782ff9f8c819e92aa4334addf75ef10a961e9cb17eba0d40a7154ca", size = 4094919, upload-time = "2026-12-03T09:25:17.26Z" },
-    { url = "https://files.pythonhosted.org/packages/26/c8/45d352b6a59c2bc7a514ea23e469a1448a2bccc555b6807a3cc36a42d1eb/pixelgen_pixelator_core-3.0.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:f808717421aa6a92353dbd9ae5be7ed45724fa6ebefe76da9515e6d84eb04c10", size = 3732837, upload-time = "2026-12-03T09:25:18.901Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/b8/78f30db0fcd067c93c00419fdefdb5f03c53279d0889aa12792e009f81a0/pixelgen_pixelator_core-3.0.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:db87b3a09ace1c6f87d5c438584744d94b6d5bb6dd50e86c5bafa5e3986756d3", size = 4089269, upload-time = "2026-12-03T09:25:20.454Z" },
-    { url = "https://files.pythonhosted.org/packages/24/dc/a7e0a81f7184d3cb9a5a33257d1b3b46aa7f7ab50412fb86d7fdc92313f4/pixelgen_pixelator_core-3.0.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:9035a24bd70e24177ff81dffabb5b396d5a70698cae656b80835c570faf9528b", size = 4354122, upload-time = "2026-12-03T09:25:22.172Z" },
-    { url = "https://files.pythonhosted.org/packages/5a/e1/055dd6d7b723d291d79d84a8b57709e521d5aed36b1c2ee70ee44cce9cae/pixelgen_pixelator_core-3.0.1-cp312-cp312-win_amd64.whl", hash = "sha256:d1c26f0d0b6b3605d269e1a39308db09f3941165f9520388e17ff367959a5861", size = 4137376, upload-time = "2026-12-03T09:25:23.852Z" },
-    { url = "https://files.pythonhosted.org/packages/c2/88/ca26ea5a9dfd89b1273c7afc431151f1d45e48d75a75031c838cf6dfa994/pixelgen_pixelator_core-3.0.1-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:b04934f0cc94fef94d8b1ca30ccca2ddc5a202e1af15e7f85be0ec519925c858", size = 4095278, upload-time = "2026-12-03T09:25:25.717Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/a4/6e018612645dfd9a9a063e07e0ab470b8cbacb2d02d776b5da32f8b3a68c/pixelgen_pixelator_core-3.0.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:450ccb75798b7bc111af560d3f5daf208d51f4f8ececc495837a9e96913d6aad", size = 3732637, upload-time = "2026-12-03T09:25:27.32Z" },
-    { url = "https://files.pythonhosted.org/packages/47/9d/76444e8f4c8044089416dbca3472df7551c5336a68e363244b2026cf00c5/pixelgen_pixelator_core-3.0.1-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:7a0bcb4336df8043a3054b6db768c9ded6aeb03a031813fddbfed0b501b1418a", size = 4089674, upload-time = "2026-12-03T09:25:29.063Z" },
-    { url = "https://files.pythonhosted.org/packages/84/1d/08ceafc7c687b24c5c3d4d8140f253009e3259e2726819e12bc5f9aed72b/pixelgen_pixelator_core-3.0.1-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:2db91a6aa9d88edd499b6edd81f1dd826bfe40d4a8102fab23c78668a8822ae4", size = 4354185, upload-time = "2026-12-03T09:25:30.681Z" },
-    { url = "https://files.pythonhosted.org/packages/57/7f/f7661f448faf70005a19626a4e40d8e94c1899050517d1829ae215126112/pixelgen_pixelator_core-3.0.1-cp313-cp313-win_amd64.whl", hash = "sha256:d329e113a6125f75da9e3290f013e146868af74f0931197ec6f67a4318f2ca7b", size = 4137475, upload-time = "2026-12-03T09:25:32.898Z" },
-    { url = "https://files.pythonhosted.org/packages/66/34/e753488e2546185f0e9a0c2f565c3098900bca0ca4b5a3f5f3c6a61fb587/pixelgen_pixelator_core-3.0.1-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:87d69135556274c4d025954d2ab3c07bbded38e0608a9538f567d1d32d4fa308", size = 4094344, upload-time = "2026-12-03T09:25:34.481Z" },
-    { url = "https://files.pythonhosted.org/packages/5c/fc/5178c961d7900f6a00e97827fa8d88432966db8082443fa8926869526c30/pixelgen_pixelator_core-3.0.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:7a43c17e05e90371b85ef03deee8b77be3586adda79df10e6fd15de1e81ec19b", size = 3731766, upload-time = "2026-12-03T09:25:35.955Z" },
-    { url = "https://files.pythonhosted.org/packages/fc/7b/2394c21c447462a4ca6c4ffc8379d196324bb90e4a2baddb39b8972053c7/pixelgen_pixelator_core-3.0.1-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:da2c6cbba7f9db21fb63b665715d1e2cca8d77e79529167dc6f1d30e3ca0eb45", size = 4088242, upload-time = "2026-12-03T09:25:37.594Z" },
-    { url = "https://files.pythonhosted.org/packages/3b/42/f36b7ddc325c2d8f103a0cd677c1471b549d5a0a93fe0d967ceaed45aedd/pixelgen_pixelator_core-3.0.1-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:ab6edd197ddb722b342b758117bbcdf0565073f4607208fb5d5916b264e8f8b1", size = 4353400, upload-time = "2026-12-03T09:25:39.544Z" },
-    { url = "https://files.pythonhosted.org/packages/9d/4d/92487eea8395c46ae244468857274979d6aea328223bbf58fc2a329e743a/pixelgen_pixelator_core-3.0.1-cp314-cp314-win_amd64.whl", hash = "sha256:e878506fe640c6d665689840daa795f0abd7b2953d7df4156ea76354fd0f4a6a", size = 4136393, upload-time = "2026-12-03T09:25:41.304Z" },
-]
+source = { git = "https://github.com/PixelgenTechnologies/pixelator-core?subdirectory=packages%2Fpython_bindings&rev=ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d#ae4557b4d3fb7b4e490fda4db4d3279b15f28d8d" }
 
 [[package]]
 name = "platformdirs"
