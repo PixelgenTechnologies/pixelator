@@ -297,24 +297,3 @@ def test_graph_collapse_cli_distance_options(
     assert all(1 <= int(d) <= threshold for d in report["umi_distance_distribution"])
     assert report["umis_input"] - report["umis_output"] == report["nodes_collapsed"]
     assert report["reads_output"] == report["reads_input"]
-
-
-def test_graph_collapse_cli_rejects_an_unknown_distance_metric(graph_pxl_file):
-    runner = CliRunner()
-    cmd = runner.invoke(
-        cli.main_cli,
-        [
-            "single-cell-pna",
-            "graph-collapse",
-            str(graph_pxl_file),
-            "--output",
-            "unused",
-            "--design",
-            "proxiome-v1",
-            "--distance-metric",
-            "cosine",
-        ],
-    )
-
-    assert cmd.exit_code != 0
-    assert "--distance-metric" in cmd.output

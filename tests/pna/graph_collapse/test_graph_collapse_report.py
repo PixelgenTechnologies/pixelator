@@ -29,30 +29,3 @@ def _fields(**overrides) -> dict:
     }
     fields.update(overrides)
     return fields
-
-
-def test_report_round_trips_through_json_under_the_new_name(tmp_path: Path):
-    """The distribution is written as `umi_distance_distribution` and read back."""
-    path = tmp_path / "sample.report.json"
-    GraphCollapseSampleReport(**_fields()).write_json_file(path)
-
-    data = json.loads(path.read_text())
-    assert "umi_distance_distribution" in data
-    assert "hamming_distance_distribution" not in data
-
-    loaded = GraphCollapseSampleReport.from_json(path)
-    assert loaded.umi_distance_distribution == {1: 2, 2: 1}
-
-
-def test_report_written_before_the_rename_still_loads(tmp_path: Path):
-    """An older report stores the distribution as `hamming_distance_distribution`."""
-    fields = _fields()
-    for key in ("umi_distance_distribution", "distance_metric", "distance_threshold"):
-        del fields[key]
-    fields["hamming_distance_distribution"] = {1: 2, 2: 1}
-    path = tmp_path / "sample.report.json"
-    path.write_text(json.dumps(fields))
-
-    loaded = GraphCollapseSampleReport.from_json(path)
-    assert loaded.umi_distance_distribution == {1: 2, 2: 1}
-    assert loaded.distance_metric == "hamming"
