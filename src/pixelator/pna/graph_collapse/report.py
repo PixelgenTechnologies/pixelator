@@ -52,11 +52,23 @@ class GraphCollapseSampleReport(SampleReport):
         "target. Only distances that occurred are listed, in ascending order. The distance is "
         "that of the match as found, not of the end of a chain of matches.",
     )
+    distance_metric: str = pydantic.Field(
+        default="hamming",
+        description="How UMIs were compared: 'levenshtein' (substitutions, insertions and "
+        "deletions) or 'hamming' (substitutions only). Reports written before this field "
+        "existed are read as 'hamming'.",
+    )
+    distance_threshold: int | None = pydantic.Field(
+        default=None,
+        description="Maximum distance, under distance_metric, between a node's UMI and its "
+        "target's UMI. Not recorded in reports written before this field existed.",
+    )
     hamming_distance_distribution: dict[int, int] = pydantic.Field(
         ...,
-        description="Number of targets found by Hamming distance between the node's UMI and its "
-        "target's UMI. Only distances that occurred are listed, in ascending order. Counted over "
-        "the same targets as bfs_distance_distribution.",
+        description="Number of targets found by distance between the node's UMI and its "
+        "target's UMI, under distance_metric: the edit distance for 'levenshtein', the "
+        "Hamming distance for 'hamming'. Only distances that occurred are listed, in ascending order. Counted "
+        "over the same targets as bfs_distance_distribution.",
     )
     nodes_collapsed: int = pydantic.Field(
         ...,

@@ -27,8 +27,10 @@ from pixelator.pna.config import pna_config
 from pixelator.pna.graph_collapse.collapse import run_graph_collapse
 from pixelator.pna.graph_collapse.constants import (
     DEFAULT_BFS_DISTANCE,
-    DEFAULT_HAMMING_THRESHOLD,
+    DEFAULT_DISTANCE_METRIC,
+    DEFAULT_DISTANCE_THRESHOLD,
     DEFAULT_MAX_DEGREE,
+    DISTANCE_METRICS,
 )
 from pixelator.pna.graph_collapse.report import GraphCollapseSampleReport
 from pixelator.pna.pixeldataset import NullPxlFileError
@@ -62,14 +64,28 @@ from pixelator.pna.pixeldataset.io import PxlFile
     ),
 )
 @click.option(
-    "--hamming-threshold",
-    default=DEFAULT_HAMMING_THRESHOLD,
+    "--distance-metric",
+    default=DEFAULT_DISTANCE_METRIC,
+    required=False,
+    type=click.Choice(DISTANCE_METRICS),
+    show_default=True,
+    help=(
+        "How a searched node's UMI sequence is compared with a candidate's. 'levenshtein' "
+        "counts substitutions, insertions and deletions, so a UMI read with an indel inside "
+        "its window is also collapsed. 'hamming' counts substitutions only."
+    ),
+)
+@click.option(
+    "--distance-threshold",
+    default=DEFAULT_DISTANCE_THRESHOLD,
     required=False,
     type=click.IntRange(min=0, max=None),
     show_default=True,
     help=(
-        "Maximum Hamming distance (inclusive) between a searched node's UMI sequence and a "
-        "candidate's UMI sequence for the node to be collapsed into that candidate."
+        "Maximum distance (inclusive), under --distance-metric, between a searched node's "
+        "UMI sequence and a candidate's UMI sequence for the node to be collapsed into that "
+        "candidate. With 'levenshtein', a threshold of 0 or 1 is checked as Hamming "
+        "distance, which gives the same result for UMIs of the same length."
     ),
 )
 @click.option(
@@ -102,7 +118,8 @@ def graph_collapse(
     pxl_file,
     design,
     bfs_distance,
-    hamming_threshold,
+    distance_metric,
+    distance_threshold,
     report_collapsed_sequences,
     max_degree,
     output,
@@ -118,8 +135,8 @@ def graph_collapse(
     node (degree 1) in its component's proximity graph. ``--max-degree`` chooses which nodes
     are searched; the default investigates only leaves. For each searched node, we search
     outward (breadth-first, up to ``--bfs-distance`` hops) for the nearest node of the same
-    role (umi1 vs umi2) whose UMI is within ``--hamming-threshold`` of the node's own UMI,
-    and rename the node to it. A chain of matches is followed to its end, and a rename is
+    role (umi1 vs umi2) whose UMI is within ``--distance-threshold`` of the node's own UMI,
+    measured with ``--distance-metric``, and rename the node to it. A chain of matches is followed to its end, and a rename is
     applied only when both UMIs have the same marker.
     """
     # Respect the global --cores when --threads is left at its default.
@@ -132,7 +149,8 @@ def graph_collapse(
         output=output,
         design=design,
         bfs_distance=bfs_distance,
-        hamming_threshold=hamming_threshold,
+        distance_metric=distance_metric,
+        distance_threshold=distance_threshold,
         report_collapsed_sequences=report_collapsed_sequences,
         max_degree=max_degree,
         threads=threads,
@@ -177,6 +195,8 @@ def graph_collapse(
             nodes_considered=0,
             targets_found=0,
             bfs_distance_distribution={},
+            distance_metric=distance_metric,
+            distance_threshold=distance_threshold,
             hamming_distance_distribution={},
             nodes_collapsed=0,
             status="failed",
@@ -193,7 +213,8 @@ def graph_collapse(
         output_path,
         n_threads=threads,
         bfs_distance=bfs_distance,
-        hamming_threshold=hamming_threshold,
+        distance_metric=distance_metric,
+        distance_threshold=distance_threshold,
         umi1_length=umi1_length,
         umi2_length=umi2_length,
         max_degree=max_degree,
@@ -230,6 +251,8 @@ def graph_collapse(
         nodes_considered=result.nodes_considered,
         targets_found=result.targets_found,
         bfs_distance_distribution=result.bfs_distance_distribution,
+        distance_metric=distance_metric,
+        distance_threshold=distance_threshold,
         hamming_distance_distribution=result.hamming_distance_distribution,
         nodes_collapsed=result.nodes_collapsed,
         collapsed_sequences_file=(

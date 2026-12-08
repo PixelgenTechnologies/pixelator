@@ -48,7 +48,11 @@ from pixelator.pna.graph_collapse.batches import (
     plan_component_batches,
     select_batch,
 )
-from pixelator.pna.graph_collapse.constants import DEFAULT_BATCH_EDGES
+from pixelator.pna.graph_collapse.constants import (
+    DEFAULT_BATCH_EDGES,
+    DEFAULT_DISTANCE_METRIC,
+    DEFAULT_DISTANCE_THRESHOLD,
+)
 from pixelator.pna.graph_collapse.renames import (
     CollapseParams,
     collapsed_sequences,
@@ -165,10 +169,11 @@ def run_graph_collapse(
     *,
     n_threads: int,
     bfs_distance: int,
-    hamming_threshold: int,
     umi1_length: int,
     umi2_length: int,
     max_degree: int = 1,
+    distance_metric: str = DEFAULT_DISTANCE_METRIC,
+    distance_threshold: int = DEFAULT_DISTANCE_THRESHOLD,
     report_collapsed_sequences: bool = False,
     memory_limit: int | None = None,
     temp_directory: str | Path | None = None,
@@ -190,11 +195,19 @@ def run_graph_collapse(
             is replaced.
         n_threads: Passed to the binding as ``n_threads``, and DuckDB's thread count.
         bfs_distance: Passed to the binding as ``bfs_threshold``.
-        hamming_threshold: Passed to the binding as ``hamming_threshold``.
         umi1_length: Nucleotide length used to decode a renamed UMI seen as umi1.
         umi2_length: Nucleotide length used to decode a renamed UMI seen only as umi2.
         max_degree: Passed to the binding as ``max_degree``. Nodes with a higher
             degree are not searched. The default, 1, investigates only leaves.
+        distance_metric: Passed to the binding as ``distance_metric``.
+            ``"levenshtein"`` counts substitutions, insertions and deletions, so a
+            UMI read with an indel inside its window is also merged. ``"hamming"``
+            counts substitutions only.
+        distance_threshold: Passed to the binding as ``distance_threshold``: the
+            largest distance, under ``distance_metric``, at which a node is
+            collapsed into a candidate. With ``"levenshtein"``, 0 and 1 are
+            checked as Hamming distance, which gives the same result for UMIs of
+            the same length, and a warning says so.
         report_collapsed_sequences: Decode each kept rename into nucleotide
             sequences. Off unless the CLI is writing the collapsed-sequence TSV.
         memory_limit: Soft memory limit in bytes for DuckDB. When set, DuckDB
@@ -208,6 +221,14 @@ def run_graph_collapse(
         Counts and, when requested, the collapsed-sequence rows.
 
     """
+    if distance_metric == "levenshtein" and distance_threshold <= 1:
+        logger.warning(
+            "A Levenshtein distance threshold of %d is checked as Hamming distance: "
+            "UMIs of the same length are one edit apart only by a substitution, so "
+            "both give the same result.",
+            distance_threshold,
+        )
+
     # The panel comes from the file only.
     input_dataset = read(input_pxl_file.path)
     panel = PNAAntibodyPanel.from_pxl_dataset(input_dataset)
@@ -215,8 +236,9 @@ def run_graph_collapse(
     params = CollapseParams(
         n_threads=n_threads,
         bfs_distance=bfs_distance,
-        hamming_threshold=hamming_threshold,
         max_degree=max_degree,
+        distance_metric=distance_metric,
+        distance_threshold=distance_threshold,
     )
     result = GraphCollapseResult()
 
