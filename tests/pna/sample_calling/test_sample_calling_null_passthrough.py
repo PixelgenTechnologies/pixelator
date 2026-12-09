@@ -94,3 +94,32 @@ def test_null_sample_calling_rejects_reserved_sample_names(tmp_path, reserved_na
     assert "not allowed in the samplesheet" in result.output
     assert not (output / "sample_calling" / f"{reserved_name}.dehashed.pxl").exists()
     assert not (output / "sample_calling" / "sample1.dehashed.pxl").exists()
+
+
+def test_null_sample_calling_rejects_invalid_hash_index(tmp_path):
+    """A bad hash_index is an input error even when the input pxl is null."""
+    source = write_null_pxl(
+        tmp_path / "poolA.graph.pxl",
+        sample_name="poolA",
+        reason="No cells above the component size threshold.",
+    )
+    samplesheet = tmp_path / "samplesheet.csv"
+    samplesheet.write_text("pool,sample,hash_index\npoolA,sample1,1.5\n")
+    output = tmp_path / "out"
+    result = CliRunner().invoke(
+        cli.main_cli,
+        [
+            "--cores",
+            "1",
+            "single-cell-pna",
+            "sample-calling",
+            str(source.path),
+            "--samplesheet",
+            str(samplesheet),
+            "--output",
+            str(output),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "positive whole number" in str(result.exception)
+    assert not (output / "sample_calling" / "sample1.dehashed.pxl").exists()

@@ -3,10 +3,10 @@
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
-import polars as pl
 import pytest
 
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
+from pixelator.pna.sample_calling.samplesheet import read_samplesheet
 from tests.pna.sample_calling.synthetic_data import (
     ALL_HASHING_ANTIBODIES,
     POOL_NAME,
@@ -31,7 +31,10 @@ def synthetic_samplesheet_fixture(tmp_path_factory):
 def synthetic_hashing_mapping_fixture(synthetic_samplesheet):
     """Hashing antibody mapping for the synthetic pool."""
     return HashedAntibodyMapping.from_samplesheet(
-        pl.read_csv(synthetic_samplesheet),
+        read_samplesheet(
+            synthetic_samplesheet,
+            pool_name=POOL_NAME,
+            undetermined_sample_name=f"{POOL_NAME}_undetermined",
+        ),
         all_hashing_antibodies=ALL_HASHING_ANTIBODIES,
-        pool_name=POOL_NAME,
     )
