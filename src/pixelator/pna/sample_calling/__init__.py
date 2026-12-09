@@ -28,125 +28,11 @@ from pixelator.pna.config.panel import (
 )
 from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter
+from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.report import SampleCallingTotalReport
 
 logger = logging.getLogger(__name__)
-
-
-def collect_hash_info(
-    input_pxl_file: PNAPixelDataset,
-    hashed_antibody_mapping: HashedAntibodyMapping,
-    enrichment_threshold: float,
-    undetermined_sample_name: str = "undetermined",
-) -> pl.DataFrame:
-    """Map components to samples in an sample-hashed dataset.
-
-    This function processes a pixel dataset and a mapping of components to
-    samples based on hashed antibodies. It computes the hashed antibody count
-    for each component, determines the most likely sample assignment for each
-    component, and calculates a hash enrichment factor for the assignment.
-
-    The hash enrichment factor is the ratio of the highest hash count to the
-    second highest hash count across all hash buckets. A higher value means
-    the component is more clearly dominated by one sample.
-
-    If the most likely assignment is to antibodies not belonging to any sample,
-    the component is assigned to the "undetermined" sample.
-
-    Args:
-        input_pxl_file: The input pixel dataset.
-        hashed_antibody_mapping: Mapping of sample names to hashed antibody names and the full list
-            of hashing antibodies (from panel).
-        enrichment_threshold: Minimum hash enrichment factor required to assign a component to a
-            sample. The enrichment factor is the highest hash count divided by the second highest
-            hash count.
-        undetermined_sample_name: Name to use for undetermined components. Defaults to
-            "undetermined".
-
-    Returns:
-        Polars DataFrame with component id, per-sample hash counts, called sample, and hash
-        enrichment factor.
-    """
-    ab_count_data = pl.from_pandas(input_pxl_file.adata().to_df().reset_index()).lazy()
-    samples = hashed_antibody_mapping.keys()
-    unmapped = hashed_antibody_mapping.unmapped_hashing_antibodies
-    undetermined_col = (
-        pl.sum_horizontal(list(unmapped)).alias(
-            f"{undetermined_sample_name}_hash_count"
-        )
-        if unmapped
-        else pl.lit(0).alias(f"{undetermined_sample_name}_hash_count")
-    )
-
-    hash_counts_per_sample = ab_count_data.select(
-        ["component"] + list(hashed_antibody_mapping.hashing_antibodies)
-    ).with_columns(
-        *[
-            (
-                pl.sum_horizontal(hashed_antibody_mapping[sample])
-                if hashed_antibody_mapping[sample]
-                else pl.lit(0)
-            ).alias(f"{sample}_hash_count")
-            for sample in samples
-        ],
-        undetermined_col,
-    )
-    unpivot_cols = [f"{sample}_hash_count" for sample in samples] + [
-        f"{undetermined_sample_name}_hash_count"
-    ]
-    called_sample = (
-        hash_counts_per_sample.select(["component"] + unpivot_cols)
-        .unpivot(unpivot_cols, index="component")
-        .group_by("component")
-        .agg(
-            pl.col("variable")
-            .filter(pl.col("value") == pl.col("value").max())
-            .first()
-            .str.strip_suffix("_hash_count")
-            .alias("called_sample"),
-            pl.col("value").max().alias("max_value"),
-            pl.col("value")
-            .sort(descending=True)
-            .slice(1, 1)
-            .first()
-            .fill_null(0)
-            .alias("second_max_value"),
-        )
-        .with_columns(
-            pl.when(pl.col("max_value") == 0)
-            .then(pl.lit(0.0))
-            .when(pl.col("second_max_value") == 0)
-            .then(
-                pl.col("max_value").cast(pl.Float64)
-            )  # If second max is 0 but max is not, set enrichment to max_value (as if second max was 1).
-            .otherwise(
-                pl.col("max_value").cast(pl.Float64)
-                / pl.col("second_max_value").cast(pl.Float64)
-            )
-            .alias("hash_enrichment_factor")
-        )
-        .with_columns(
-            pl.when(pl.col("hash_enrichment_factor") < enrichment_threshold)
-            .then(pl.lit(undetermined_sample_name))
-            .otherwise(pl.col("called_sample"))
-            .alias("called_sample")
-        )
-    )
-
-    result = hash_counts_per_sample.join(
-        called_sample, on="component", how="left"
-    ).select(
-        ["component"]
-        + [pl.col(f"{sample}_hash_count") for sample in samples]
-        + [
-            f"{undetermined_sample_name}_hash_count",
-            "called_sample",
-            "hash_enrichment_factor",
-        ]
-    )
-
-    return result.collect()
 
 
 def _collect_stranded_nodes(edgelist: pl.DataFrame) -> pl.DataFrame:
@@ -374,12 +260,13 @@ def sample_calling(
     for name in [*hashing_antibody_mapping.keys(), undetermined_sample_name]:
         validate_output_name(name)
 
-    hash_info = collect_hash_info(
-        input_pxl,
-        hashing_antibody_mapping,
-        enrichment_threshold,
-        undetermined_sample_name,
-    )
+    with input_pxl.view.open() as session:
+        hash_info = call_samples(
+            session.get_connection(),
+            hashing_antibody_mapping,
+            enrichment_threshold,
+            undetermined_sample_name,
+        )
     panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
 
     dehashed = hash_info.group_by("called_sample")
@@ -630,7 +517,6 @@ def warn_if_undetermined_has_high_enrichment(
 
 
 __all__ = [
-    "collect_hash_info",
     "sample_calling",
     "create_final_report",
     "warn_if_undetermined_has_high_enrichment",
