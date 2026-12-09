@@ -403,66 +403,69 @@ def sample_calling(
             undetermined_sample_name,
         )
 
-        with (
-            tempfile.NamedTemporaryFile(
-                suffix=".edgelist.tmp.parquet"
-            ) as tmp_edgelist_parquet,
-            sample_data.view.open() as session,
-        ):
-            con = session.get_connection()
-            con.register("nodes_to_remove_tbl", nodes_to_remove[["umi"]])
-            con.register("sample_components", pl.DataFrame({"component": comps}))
+        with tempfile.NamedTemporaryFile(
+            suffix=".edgelist.tmp.parquet"
+        ) as tmp_edgelist_parquet:
+            with sample_data.view.open() as session:
+                con = session.get_connection()
+                con.register("nodes_to_remove_tbl", nodes_to_remove[["umi"]])
+                con.register("sample_components", pl.DataFrame({"component": comps}))
 
-            # Dehashing should only strip the `-<hash_index>` suffix for *known*
-            # hashing antibody names (e.g. `B2M-1` -> `B2M`), not for other
-            # biological marker IDs like `PD-1`.
-            hashed_markers = sorted(list(hashing_antibody_mapping.hashing_antibodies))
-            hash_marker_map = pl.DataFrame(
-                {
-                    "hashed_marker": hashed_markers,
-                    "base_marker": [
-                        collapsed_hashing_marker_id(marker) for marker in hashed_markers
-                    ],
+                # Dehashing should only strip the `-<hash_index>` suffix for *known*
+                # hashing antibody names (e.g. `B2M-1` -> `B2M`), not for other
+                # biological marker IDs like `PD-1`.
+                hashed_markers = sorted(
+                    list(hashing_antibody_mapping.hashing_antibodies)
+                )
+                hash_marker_map = pl.DataFrame(
+                    {
+                        "hashed_marker": hashed_markers,
+                        "base_marker": [
+                            collapsed_hashing_marker_id(marker)
+                            for marker in hashed_markers
+                        ],
+                    }
+                )
+                con.register("hash_marker_map", hash_marker_map)
+
+                marker_1_sql = "COALESCE(hm1.base_marker, e.marker_1) AS marker_1"
+                marker_2_sql = "COALESCE(hm2.base_marker, e.marker_2) AS marker_2"
+                edgelist_columns = {
+                    row[0] for row in con.execute("DESCRIBE edgelist").fetchall()
                 }
-            )
-            con.register("hash_marker_map", hash_marker_map)
+                uei_count_sql = (
+                    "e.uei_count, " if "uei_count" in edgelist_columns else ""
+                )
+                select_cols = (
+                    f"e.umi1, e.umi2, e.read_count, {uei_count_sql}"
+                    f"{marker_1_sql}, {marker_2_sql}, e.component"
+                )
 
-            marker_1_sql = "COALESCE(hm1.base_marker, e.marker_1) AS marker_1"
-            marker_2_sql = "COALESCE(hm2.base_marker, e.marker_2) AS marker_2"
-            edgelist_columns = {
-                row[0] for row in con.execute("DESCRIBE edgelist").fetchall()
-            }
-            uei_count_sql = "e.uei_count, " if "uei_count" in edgelist_columns else ""
-            select_cols = (
-                f"e.umi1, e.umi2, e.read_count, {uei_count_sql}"
-                f"{marker_1_sql}, {marker_2_sql}, e.component"
-            )
+                query = f"""COPY (
+                                SELECT
+                                    {select_cols}
+                                FROM edgelist e
+                                LEFT JOIN hash_marker_map hm1 ON e.marker_1 = hm1.hashed_marker
+                                LEFT JOIN hash_marker_map hm2 ON e.marker_2 = hm2.hashed_marker
+                                WHERE e.umi1 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
+                                AND e.umi2 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
+                                AND e.component IN (SELECT component FROM sample_components)
+                            ) TO '{duckdb_escape_literal(tmp_edgelist_parquet.name)}' (FORMAT parquet);
+                        """
+                con.execute(query)
+                con.sql(
+                    f"""CREATE OR REPLACE VIEW edgelist AS SELECT *
+                    FROM read_parquet('{duckdb_escape_literal(tmp_edgelist_parquet.name)}');"""
+                )
 
-            query = f"""COPY (
-                            SELECT
-                                {select_cols}
-                            FROM edgelist e
-                            LEFT JOIN hash_marker_map hm1 ON e.marker_1 = hm1.hashed_marker
-                            LEFT JOIN hash_marker_map hm2 ON e.marker_2 = hm2.hashed_marker
-                            WHERE e.umi1 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
-                            AND e.umi2 NOT IN (SELECT umi FROM nodes_to_remove_tbl)
-                            AND e.component IN (SELECT component FROM sample_components)
-                        ) TO '{duckdb_escape_literal(tmp_edgelist_parquet.name)}' (FORMAT parquet);
-                    """
-            con.execute(query)
-            con.sql(
-                f"""CREATE OR REPLACE VIEW edgelist AS SELECT *
-                FROM read_parquet('{duckdb_escape_literal(tmp_edgelist_parquet.name)}');"""
-            )
-
-            adata = _build_post_sample_calling_anndata(
-                con,
-                sample_data.adata(),
-                nodes_to_remove,
-                hash_info,
-                panel,
-                hashing_antibody_mapping,
-            )
+                adata = _build_post_sample_calling_anndata(
+                    con,
+                    sample_data.adata(),
+                    nodes_to_remove,
+                    hash_info,
+                    panel,
+                    hashing_antibody_mapping,
+                )
 
             with PixelFileWriter(
                 target_path, memory_limit=memory_limit

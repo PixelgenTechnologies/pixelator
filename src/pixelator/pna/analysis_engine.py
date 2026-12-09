@@ -304,7 +304,6 @@ class AnalysisManager:
                     return_as="generator_unordered",
                 ) as parallel,
             ):
-                workers = getattr(parallel._backend, "_workers", None)
 
                 def func(component, analysis_to_run):
                     """Func.
@@ -341,24 +340,34 @@ class AnalysisManager:
                                 previous_duckdb_threads
                             )
 
-                yield from itertools.chain.from_iterable(
-                    parallel(
-                        delayed(func)(
-                            component,
-                            self.analysis_to_run,
+                try:
+                    yield from itertools.chain.from_iterable(
+                        parallel(
+                            delayed(func)(
+                                component,
+                                self.analysis_to_run,
+                            )
+                            for component in component_stream
                         )
-                        for component in component_stream
                     )
-                )
+                finally:
+                    workers = getattr(parallel._backend, "_workers", None)
         finally:
-            # LokyBackend.terminate() keeps its reusable worker pool alive for 300 s,
-            # holding each worker's peak RSS across the subsequent operations.
-            if workers is not None:
-                workers.terminate()
             if previous_polars_max_threads is None:
                 os.environ.pop("POLARS_MAX_THREADS", None)
             else:
                 os.environ["POLARS_MAX_THREADS"] = previous_polars_max_threads
+            # LokyBackend.terminate() keeps its reusable worker pool alive for 300 s,
+            # holding each worker's peak RSS across the subsequent operations.
+            if workers is not None:
+                try:
+                    if not workers._flags.shutdown:
+                        workers.terminate()
+                except Exception:
+                    logger.warning(
+                        "Failed to shut down loky worker pool cleanly",
+                        exc_info=True,
+                    )
 
     def _execute_computations_sequentially(
         self, component_stream: Iterable[Component | str]

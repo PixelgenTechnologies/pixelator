@@ -123,6 +123,45 @@ def test_parallel_workers_shut_down_when_generator_exits():
     assert not any(psutil.pid_exists(pid) for pid in second_run_pids)
 
 
+class _MemoryErrorTask(PerComponentTask):
+    """A task that simulates an out-of-memory error in a worker."""
+
+    TASK_NAME = "memory_error_task"
+
+    def run_from_component_id(self, component_id: str):
+        """Raise MemoryError for the component."""
+        raise MemoryError("simulated worker OOM")
+
+
+def test_worker_shutdown_error_does_not_mask_resource_failure(monkeypatch):
+    """A failing loky shutdown must not mask MemoryError or leak POLARS_MAX_THREADS."""
+    from joblib.executor import MemmappingExecutor
+
+    monkeypatch.setenv("POLARS_MAX_THREADS", "7")
+
+    original_terminate = MemmappingExecutor.terminate
+
+    def broken_terminate(self, kill_workers=False):
+        if not kill_workers:
+            raise RuntimeError("simulated shutdown error")
+        return original_terminate(self, kill_workers=kill_workers)
+
+    monkeypatch.setattr(MemmappingExecutor, "terminate", broken_terminate)
+
+    manager = AnalysisManager([_MemoryErrorTask()], n_cores=2)  # type: ignore
+    try:
+        with pytest.raises(MemoryError, match="simulated worker OOM"):
+            list(
+                manager._execute_computations_in_parallel(
+                    [f"component{i}" for i in range(4)]
+                )
+            )
+        assert os.environ.get("POLARS_MAX_THREADS") == "7"
+    finally:
+        monkeypatch.setattr(MemmappingExecutor, "terminate", original_terminate)
+        get_reusable_executor().shutdown(wait=True)
+
+
 class FailingTask(PerComponentTask):
     """A task that simulates failure during execution."""
 
