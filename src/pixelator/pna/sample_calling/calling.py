@@ -24,11 +24,11 @@ def call_samples(
     antibodies, counted per side (``umi1`` and ``umi2``) as in the count matrix.
     Unmapped hashing antibodies count towards ``undetermined_sample_name``.
 
-    The hash enrichment factor is the highest hash count divided by the second
-    highest, which is taken as 1 when it is 0. It is 0 for a component without
-    hashing UMIs. A component is called as the sample with the highest count
-    (ties broken by sample name), or as ``undetermined_sample_name`` when its
-    enrichment factor is below ``enrichment_threshold``.
+    A component is called as the sample with the highest hash count when its
+    hash enrichment factor reaches ``enrichment_threshold``, and as
+    ``undetermined_sample_name`` otherwise. The enrichment factor is the highest
+    hash count divided by the second highest, which is taken as 1 when it is 0.
+    It is 0 for a component without hashing UMIs.
 
     Leaves the tables ``hash_map`` (marker, sample) and ``calls`` on ``con``.
 
@@ -63,6 +63,9 @@ def call_samples(
             GROUP BY ALL
         ),
         ranked AS (
+            -- Ordering equal counts by sample only makes the ranking repeatable:
+            -- a tie gives an enrichment factor of 1, so the component is not called
+            -- unless the threshold is 1 or less.
             SELECT component, sample, SUM(n)::DOUBLE AS hash_count,
                 ROW_NUMBER() OVER (
                     PARTITION BY component ORDER BY SUM(n) DESC, sample
