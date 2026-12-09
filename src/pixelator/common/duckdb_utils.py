@@ -17,6 +17,8 @@ Copyright © 2025 Pixelgen Technologies AB.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
@@ -81,6 +83,37 @@ def get_duckdb_threads_from_env() -> str | None:
     return value.strip() if value else None
 
 
+def get_duckdb_memory_limit_from_env() -> str | None:
+    """Return ``PIXELATOR_DUCKDB_MEMORY_LIMIT``, or ``None`` if unset."""
+    value = os.environ.get("PIXELATOR_DUCKDB_MEMORY_LIMIT")
+    return value.strip() if value else None
+
+
+@contextmanager
+def duckdb_memory_limit(memory_limit: int | None) -> Iterator[None]:
+    """Cap every connection that ``connect_duckdb`` opens inside the block.
+
+    Sets ``PIXELATOR_DUCKDB_MEMORY_LIMIT`` for the duration of the block and
+    restores its previous value afterwards. Connections opened with an explicit
+    ``memory_limit`` setting keep it. Does nothing when ``memory_limit`` is ``None``.
+
+    Args:
+        memory_limit: The memory limit in bytes, or ``None`` for no limit.
+    """
+    if memory_limit is None:
+        yield
+        return
+    previous = os.environ.get("PIXELATOR_DUCKDB_MEMORY_LIMIT")
+    os.environ["PIXELATOR_DUCKDB_MEMORY_LIMIT"] = f"{memory_limit / 10**6}MiB"
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("PIXELATOR_DUCKDB_MEMORY_LIMIT", None)
+        else:
+            os.environ["PIXELATOR_DUCKDB_MEMORY_LIMIT"] = previous
+
+
 def resolve_duckdb_temp_dir(temp_dir: Path | str | None = None) -> Path:
     """Resolve the DuckDB spill directory.
 
@@ -121,7 +154,8 @@ def connect_duckdb(
         database: The database to connect to. Defaults to an in-memory database.
         read_only: Whether to open the database in read-only mode.
         config: A DuckDB configuration dict passed through to ``duckdb.connect``.
-            If it has no ``threads`` entry, ``PIXELATOR_DUCKDB_THREADS`` is used when set.
+            If it has no ``threads`` entry, ``PIXELATOR_DUCKDB_THREADS`` is used when set,
+            and if it has no ``memory_limit`` entry, ``PIXELATOR_DUCKDB_MEMORY_LIMIT``.
         temp_dir: The spill directory. Defaults to ``PIXELATOR_DUCKDB_TEMP_DIR``,
             ``TMPDIR``, or ``/tmp``.
         temp_dir_size_limit: The spill directory size limit. Defaults to
@@ -134,6 +168,9 @@ def connect_duckdb(
     env_threads = get_duckdb_threads_from_env()
     if env_threads is not None:
         config.setdefault("threads", env_threads)
+    env_memory_limit = get_duckdb_memory_limit_from_env()
+    if env_memory_limit is not None:
+        config.setdefault("memory_limit", env_memory_limit)
 
     conn = duckdb.connect(database=str(database), read_only=read_only, config=config)
 
