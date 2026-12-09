@@ -83,9 +83,11 @@ def collect_hash_info(
         ["component"] + list(hashed_antibody_mapping.hashing_antibodies)
     ).with_columns(
         *[
-            pl.sum_horizontal(hashed_antibody_mapping[sample]).alias(
-                f"{sample}_hash_count"
-            )
+            (
+                pl.sum_horizontal(hashed_antibody_mapping[sample])
+                if hashed_antibody_mapping[sample]
+                else pl.lit(0)
+            ).alias(f"{sample}_hash_count")
             for sample in samples
         ],
         undetermined_col,
