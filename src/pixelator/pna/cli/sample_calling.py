@@ -176,10 +176,11 @@ def sample_calling_cli(
         report.write_json_file(metrics, indent=4)
 
     # Samples that got no components still need an output file downstream.
-    written_samples = {get_sample_name(pxl_file) for pxl_file in output_files}
+    # Compare paths, not get_sample_name: sample names may contain dots.
+    written_files = set(output_files)
     pool_metadata = PxlFile(Path(input_pxl_file)).metadata()
     for sample_name in hashed_antibodies.keys():
-        if str(sample_name) in written_samples:
+        if sample_calling_output / f"{sample_name}.dehashed.pxl" in written_files:
             continue
         null_reason = (
             f"No components were called for sample '{sample_name}' "
