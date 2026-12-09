@@ -7,10 +7,11 @@ import logging
 from pathlib import Path
 
 import click
+import polars as pl
 
+from pixelator.common.duckdb_utils import duckdb_memory_limit
 from pixelator.common.utils import (
     create_output_stage_dir,
-    get_sample_name,
     log_step_start,
     sanity_check_inputs,
     timer,
@@ -23,6 +24,7 @@ from pixelator.pna.pixeldataset import NullPxlFileError
 from pixelator.pna.pixeldataset.io import PxlFile, write_null_pxl
 from pixelator.pna.sample_calling import (
     create_final_report,
+    create_sample_report,
     sample_calling,
     warn_if_undetermined_has_high_enrichment,
 )
@@ -108,120 +110,99 @@ def sample_calling_cli(
     pool_name = Path(input_pxl_file).name.split(".")[0]
     undetermined_sample_name = f"{pool_name}_undetermined"
 
-    try:
-        panel_info = PNAAntibodyPanel.from_pxl_dataset(read(input_pxl_file))
-    except NullPxlFileError as exc:
-        logger.warning("%s", exc)
-        _pass_through_null_sample_calling(
-            ctx,
-            samplesheet=samplesheet,
-            pool_name=pool_name,
-            null_reason=exc.reason,
-            sample_calling_output=sample_calling_output,
-            pool_metadata=PxlFile(Path(input_pxl_file)).metadata(),
-        )
-        return
-    hashing_antibodies_in_panel = panel_info.hashing_marker_ids
-    if not hashing_antibodies_in_panel:
-        raise ValueError(
-            "Sample calling requires hashing markers on the panel. "
-            "No marker is flagged in the sample_hashing column."
-        )
-    hashed_antibodies = HashedAntibodyMapping.from_samplesheet(
-        read_samplesheet(
-            samplesheet,
-            pool_name=pool_name,
-            undetermined_sample_name=undetermined_sample_name,
-        ),
-        all_hashing_antibodies=hashing_antibodies_in_panel,
-    )
-
-    input_pxl_dataset = read(Path(input_pxl_file))
-    output_files = sample_calling(
-        input_pxl=input_pxl_dataset,
-        hashing_antibody_mapping=hashed_antibodies,
-        output_folder=sample_calling_output,
-        remove_incompatible=remove_incompatible,
-        enrichment_threshold=enrichment_threshold,
-        undetermined_sample_name=undetermined_sample_name,
-        memory_limit=memory,
-    )
-
-    for pxl_file in output_files:
-        sample_name = get_sample_name(pxl_file)
-        sample_pxl = read(pxl_file)
-        write_parameters_file(
-            ctx,
-            sample_calling_output / f"{sample_name}.meta.json",
-            command_path="pixelator single-cell-pna sample-calling",
-        )
-        metrics = sample_calling_output / f"{sample_name}.report.json"
-        output_reads = int(sample_pxl.adata().obs["reads_in_component"].sum())
-        input_reads = int(
-            input_pxl_dataset.filter(components=sample_pxl.adata().obs.index.tolist())
-            .adata()
-            .obs["reads_in_component"]
-            .sum()
-        )
-        report = SampleCallingSampleReport(
-            sample_id=sample_name,
-            product_id="single-cell-pna",
-            number_of_components=len(sample_pxl.components()),
-            number_of_incompatible_hashes_removed=(
-                sample_pxl.adata().obs["removed_incompatible_hashes"].sum()
-            ),
-            input_reads=input_reads,
-            output_reads=output_reads,
-        )
-        report.write_json_file(metrics, indent=4)
-
-    # Samples that got no components still need an output file downstream.
-    # Compare paths, not get_sample_name: sample names may contain dots.
-    written_files = set(output_files)
-    pool_metadata = PxlFile(Path(input_pxl_file)).metadata()
-    for sample_name in hashed_antibodies.keys():
-        if sample_calling_output / f"{sample_name}.dehashed.pxl" in written_files:
-            continue
-        null_reason = (
-            f"No components were called for sample '{sample_name}' "
-            f"in pool '{pool_name}'."
-        )
-        logger.warning("%s Writing a null pxl file.", null_reason)
-        _write_null_sample_outputs(
-            ctx,
-            sample_name=str(sample_name),
-            null_reason=null_reason,
-            sample_calling_output=sample_calling_output,
-            pool_metadata=pool_metadata,
-        )
-
-    # Create a report with information from all samples (including undetermined)
-    final_dataset = read(output_files)
-    total_report = create_final_report(
-        final_dataset=final_dataset,
-        input_reads=int(input_pxl_dataset.adata().obs["reads_in_component"].sum()),
-        undetermined_sample_name=undetermined_sample_name,
-    )
-    total_report.write_json_file(
-        sample_calling_output / f"{pool_name}.sample_calling.report.json", indent=4
-    )
-
-    if undetermined_sample_name in final_dataset.sample_names():
-        warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=final_dataset.filter(
-                samples=undetermined_sample_name
+    # Every DuckDB connection of the step, including those that read the input,
+    # is capped by --memory.
+    with duckdb_memory_limit(memory):
+        pool_metadata = PxlFile(Path(input_pxl_file)).metadata()
+        try:
+            input_pxl_dataset = read(Path(input_pxl_file))
+            panel_info = PNAAntibodyPanel.from_pxl_dataset(input_pxl_dataset)
+        except NullPxlFileError as exc:
+            logger.warning("%s", exc)
+            _pass_through_null_sample_calling(
+                ctx,
+                samplesheet=samplesheet,
+                pool_name=pool_name,
+                null_reason=exc.reason,
+                sample_calling_output=sample_calling_output,
+                pool_metadata=pool_metadata,
             )
-            .adata()
-            .obs["hash_enrichment_factor"],
+            return
+        hashing_antibodies_in_panel = panel_info.hashing_marker_ids
+        if not hashing_antibodies_in_panel:
+            raise ValueError(
+                "Sample calling requires hashing markers on the panel. "
+                "No marker is flagged in the sample_hashing column."
+            )
+        hashed_antibodies = HashedAntibodyMapping.from_samplesheet(
+            read_samplesheet(
+                samplesheet,
+                pool_name=pool_name,
+                undetermined_sample_name=undetermined_sample_name,
+            ),
+            all_hashing_antibodies=hashing_antibodies_in_panel,
+        )
+
+        result = sample_calling(
+            input_pxl=input_pxl_dataset,
+            hashing_antibody_mapping=hashed_antibodies,
+            output_folder=sample_calling_output,
+            remove_incompatible=remove_incompatible,
             enrichment_threshold=enrichment_threshold,
             undetermined_sample_name=undetermined_sample_name,
+            memory_limit=memory,
+            write_undetermined=save_undetermined,
         )
 
-    if not save_undetermined:
-        undetermined_pxl = (
-            sample_calling_output / f"{undetermined_sample_name}.dehashed.pxl"
+        called_samples = sorted(set(result.components["sample"].to_list()))
+        for sample_name in called_samples:
+            write_parameters_file(
+                ctx,
+                sample_calling_output / f"{sample_name}.meta.json",
+                command_path="pixelator single-cell-pna sample-calling",
+            )
+            create_sample_report(result.components, sample_name).write_json_file(
+                sample_calling_output / f"{sample_name}.report.json", indent=4
+            )
+
+        # Samples that got no components still need an output file downstream.
+        for sample_name in hashed_antibodies.keys():
+            if sample_name in result.output_files:
+                continue
+            null_reason = (
+                f"No components were called for sample '{sample_name}' "
+                f"in pool '{pool_name}'."
+            )
+            logger.warning("%s Writing a null pxl file.", null_reason)
+            _write_null_sample_outputs(
+                ctx,
+                sample_name=str(sample_name),
+                null_reason=null_reason,
+                sample_calling_output=sample_calling_output,
+                pool_metadata=pool_metadata,
+            )
+
+        # Create a report with information from all samples (including undetermined)
+        total_report = create_final_report(
+            components=result.components,
+            input_reads=result.input_reads,
+            undetermined_sample_name=undetermined_sample_name,
         )
-        undetermined_pxl.unlink(missing_ok=True)
+        total_report.write_json_file(
+            sample_calling_output / f"{pool_name}.sample_calling.report.json", indent=4
+        )
+
+        undetermined = result.components.filter(
+            pl.col("sample") == undetermined_sample_name
+        )
+        if not undetermined.is_empty():
+            warn_if_undetermined_has_high_enrichment(
+                undetermined_enrichment_factors=undetermined[
+                    "hash_enrichment_factor"
+                ].to_numpy(),
+                enrichment_threshold=enrichment_threshold,
+                undetermined_sample_name=undetermined_sample_name,
+            )
 
 
 def _pass_through_null_sample_calling(

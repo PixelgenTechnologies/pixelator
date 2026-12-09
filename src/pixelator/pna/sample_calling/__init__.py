@@ -5,6 +5,7 @@ Copyright © 2025 Pixelgen Technologies AB.
 
 import logging
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import anndata
@@ -27,7 +28,10 @@ from pixelator.pna.pixeldataset.io import PixelFileWriter
 from pixelator.pna.sample_calling.calling import CALLS_TABLE, call_samples
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.pruning import FINAL_EDGELIST_VIEW, prune_components
-from pixelator.pna.sample_calling.report import SampleCallingTotalReport
+from pixelator.pna.sample_calling.report import (
+    SampleCallingSampleReport,
+    SampleCallingTotalReport,
+)
 from pixelator.pna.utils.batching import DEFAULT_BATCH_EDGES
 
 logger = logging.getLogger(__name__)
@@ -176,6 +180,44 @@ def _write_sample_edgelist(
     con.unregister("hash_marker_map")
 
 
+@dataclass
+class SampleCallingResult:
+    """The output of ``sample_calling``.
+
+    Attributes:
+        output_files: The pxl file written for each sample.
+        components: One row per component left after sample calling, written
+            or not, with ``component``, ``sample``, ``hash_enrichment_factor``,
+            ``input_reads``, ``output_reads`` and ``removed_incompatible_hashes``.
+        input_reads: The reads of all components of the input.
+    """
+
+    output_files: dict[str, Path]
+    components: pl.DataFrame
+    input_reads: int
+
+
+def _component_rows(
+    sample_name: str,
+    obs: pd.DataFrame,
+    input_reads: pd.Series,
+) -> pl.DataFrame:
+    return pl.DataFrame(
+        {
+            "component": obs.index.to_list(),
+            "sample": [sample_name] * len(obs),
+            "hash_enrichment_factor": obs["hash_enrichment_factor"].to_numpy(
+                dtype=float
+            ),
+            "input_reads": input_reads.loc[obs.index].to_numpy(dtype=np.int64),
+            "output_reads": obs["reads_in_component"].to_numpy(dtype=np.int64),
+            "removed_incompatible_hashes": obs["removed_incompatible_hashes"].to_numpy(
+                dtype=np.int64
+            ),
+        }
+    )
+
+
 def sample_calling(
     input_pxl: PNAPixelDataset,
     hashing_antibody_mapping: HashedAntibodyMapping,
@@ -185,15 +227,16 @@ def sample_calling(
     undetermined_sample_name: str = "undetermined",
     memory_limit: int | None = None,
     batch_edges: int = DEFAULT_BATCH_EDGES,
-) -> list[Path]:
+    write_undetermined: bool = True,
+) -> SampleCallingResult:
     """Split components of a pixel dataset by their sample.
 
     Splits components of a pixel dataset by their sample and writes out
     separate pxl files for each sample. Samples are called with
     ``call_samples``. With ``remove_incompatible``, hashing UMIs of another
     sample and the pieces of a component they leave disconnected are removed
-    (see ``pruning``). A file is also written for undetermined components
-    (under the name "{undetermined_sample_name}.dehashed.pxl").
+    (see ``pruning``). With ``write_undetermined``, a file is also written for
+    undetermined components (under the name "{undetermined_sample_name}.dehashed.pxl").
 
     Args:
         input_pxl: The input pixel dataset to be split by sample.
@@ -208,14 +251,16 @@ def sample_calling(
         undetermined_sample_name: Name to use for undetermined components. Defaults to
             "undetermined".
         memory_limit: Soft memory limit in bytes for the DuckDB connection that
-            writes each output file. When set, sorting the edgelist spills to
-            disk once the limit is reached. The connection that reads the input
-            is not covered by it.
+            writes each output file. Wrap the call in
+            ``pixelator.common.duckdb_utils.duckdb_memory_limit`` to also cap the
+            connections that read the input.
         batch_edges: Number of edges a batch of components is filled to when
             searching for connected components.
+        write_undetermined: Whether to write a file for undetermined components.
+            They are part of the result either way.
 
     Returns:
-        List of all output pxl files created.
+        The files written and the components left after sample calling.
 
     Raises:
         ValueError: If a sample name or ``undetermined_sample_name`` is not a
@@ -225,7 +270,8 @@ def sample_calling(
         validate_output_name(name)
 
     panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
-    output_files: list[Path] = []
+    output_files: dict[str, Path] = {}
+    component_rows: list[pl.DataFrame] = []
     with tempfile.TemporaryDirectory(prefix="sample_calling_") as work_dir_name:
         work_dir = Path(work_dir_name)
         # All edges are prepared with the input session, and the session is
@@ -252,7 +298,12 @@ def sample_calling(
                     | {column: pl.Int64 for column in REMOVAL_COLUMNS}
                 )
             sample_names = sorted(calls["called_sample"].unique().to_list())
-            for sample_name in sample_names:
+            written_samples = [
+                name
+                for name in sample_names
+                if write_undetermined or name != undetermined_sample_name
+            ]
+            for sample_name in written_samples:
                 _write_sample_edgelist(
                     con,
                     sample_name,
@@ -260,12 +311,27 @@ def sample_calling(
                     work_dir / f"{sample_name}.edgelist.parquet",
                 )
 
+        input_adata = input_pxl.adata(
+            add_log1p_transform=False, add_clr_transform=False
+        )
+        input_reads = input_adata.obs["reads_in_component"]
         for sample_name in sample_names:
+            sample_calls = calls.filter(pl.col("called_sample") == sample_name)
+            if sample_name not in written_samples:
+                # Undetermined components are never pruned, so they are left as they are.
+                obs = (
+                    sample_calls.to_pandas()
+                    .set_index("component")
+                    .assign(
+                        reads_in_component=input_reads,
+                        removed_incompatible_hashes=0,
+                    )
+                )
+                component_rows.append(_component_rows(sample_name, obs, input_reads))
+                continue
+
             logger.info("Writing sample calling output for sample: %s", sample_name)
-            comps = calls.filter(pl.col("called_sample") == sample_name)[
-                "component"
-            ].to_list()
-            old_adata = input_pxl.filter(components=comps).adata()
+            old_adata = input_adata[sample_calls["component"].to_list()].copy()
             target_path = output_folder / (sample_name + ".dehashed.pxl")
             metadata = {
                 "sample_name": sample_name,
@@ -280,30 +346,61 @@ def sample_calling(
                 pxl_file_writer.write_edgelist(
                     work_dir / f"{sample_name}.edgelist.parquet"
                 )
-                pxl_file_writer.write_adata(
-                    _build_post_sample_calling_anndata(
-                        pxl_file_writer.get_connection(),
-                        old_adata,
-                        calls,
-                        removal,
-                        panel,
-                        hashing_antibody_mapping,
-                    )
+                adata = _build_post_sample_calling_anndata(
+                    pxl_file_writer.get_connection(),
+                    old_adata,
+                    calls,
+                    removal,
+                    panel,
+                    hashing_antibody_mapping,
                 )
-            output_files.append(target_path)
+                pxl_file_writer.write_adata(adata)
+            output_files[sample_name] = target_path
+            component_rows.append(_component_rows(sample_name, adata.obs, input_reads))
 
-    return output_files
+    return SampleCallingResult(
+        output_files=output_files,
+        components=pl.concat(component_rows).sort("sample", "component"),
+        input_reads=int(input_reads.sum()),
+    )
+
+
+def create_sample_report(
+    components: pl.DataFrame, sample_name: str
+) -> SampleCallingSampleReport:
+    """Create the report of one sample from the ``components`` of a ``SampleCallingResult``.
+
+    Args:
+        components: One row per component left after sample calling.
+        sample_name: The sample to report on.
+
+    Returns:
+        The sample's report.
+    """
+    rows = components.filter(pl.col("sample") == sample_name)
+    return SampleCallingSampleReport(
+        sample_id=sample_name,
+        product_id="single-cell-pna",
+        number_of_components=rows.height,
+        number_of_incompatible_hashes_removed=int(
+            rows["removed_incompatible_hashes"].sum()
+        ),
+        input_reads=int(rows["input_reads"].sum()),
+        output_reads=int(rows["output_reads"].sum()),
+    )
 
 
 def create_final_report(
-    final_dataset: PNAPixelDataset,
+    components: pl.DataFrame,
     input_reads: int,
     undetermined_sample_name: str = "undetermined",
 ) -> SampleCallingTotalReport:
     """Create the final report for the sample calling.
 
     Args:
-        final_dataset: The final dataset after sample calling.
+        components: One row per component left after sample calling, with
+            ``component``, ``sample``, ``hash_enrichment_factor`` and
+            ``output_reads``, undetermined components included.
         input_reads: Total number of reads across all samples before sample calling.
         undetermined_sample_name: Name to use for undetermined components. Defaults to
             "undetermined".
@@ -311,53 +408,31 @@ def create_final_report(
     Returns:
         SampleCallingTotalReport: The final report for the sample calling.
     """
-    n_components = len(final_dataset.components())
-
+    n_components = components.height
     if n_components == 0:
         raise ValueError(
             "The final dataset has no components. This is likely due to an error in the samplesheet."
         )
 
-    percentage_of_components_successfully_called = 1.0
-    if undetermined_sample_name in final_dataset.sample_names():
-        n_undetermined_components = len(
-            final_dataset.filter(samples=undetermined_sample_name).components()
-        )
-        percentage_of_components_successfully_called = 1.0 - (
-            n_undetermined_components / n_components
-        )
-
+    is_undetermined = pl.col("sample") == undetermined_sample_name
+    n_undetermined_components = components.filter(is_undetermined).height
     hash_enrichment_factors_per_sample = {
-        sample_name: final_dataset.filter(samples=sample_name)
-        .adata()
-        .obs["hash_enrichment_factor"]
-        for sample_name in final_dataset.sample_names()
+        sample: factors
+        for sample, factors in components.sort("sample", "component")
+        .group_by("sample", maintain_order=True)
+        .agg("hash_enrichment_factor")
+        .rows()
     }
-
-    output_reads = sum(
-        int(
-            final_dataset.filter(samples=sample_name)
-            .adata()
-            .obs["reads_in_component"]
-            .sum()
-        )
-        for sample_name in final_dataset.sample_names()
-        if sample_name != undetermined_sample_name
-    )
-
-    total_report = SampleCallingTotalReport(
+    return SampleCallingTotalReport(
         sample_id="all",
         product_id="single-cell-pna",
         number_of_components=n_components,
-        percentage_of_components_successfully_called=percentage_of_components_successfully_called,
-        hash_enrichment_factors_per_sample={
-            sample: enrichment_factors.to_list()
-            for sample, enrichment_factors in hash_enrichment_factors_per_sample.items()
-        },
+        percentage_of_components_successfully_called=1.0
+        - n_undetermined_components / n_components,
+        hash_enrichment_factors_per_sample=hash_enrichment_factors_per_sample,
         input_reads=input_reads,
-        output_reads=output_reads,
+        output_reads=int(components.filter(~is_undetermined)["output_reads"].sum()),
     )
-    return total_report
 
 
 def warn_if_undetermined_has_high_enrichment(
@@ -389,7 +464,9 @@ def warn_if_undetermined_has_high_enrichment(
 
 
 __all__ = [
+    "SampleCallingResult",
     "sample_calling",
+    "create_sample_report",
     "create_final_report",
     "warn_if_undetermined_has_high_enrichment",
 ]
