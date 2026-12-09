@@ -57,15 +57,14 @@ def test_graph_collapse_cli_run(graph_pxl_file):
             sum(report["bfs_distance_distribution"].values()) == report["targets_found"]
         )
         assert (
-            sum(report["hamming_distance_distribution"].values())
-            == report["targets_found"]
+            sum(report["umi_distance_distribution"].values()) == report["targets_found"]
         )
         bfs_distances = [int(d) for d in report["bfs_distance_distribution"]]
         assert bfs_distances == sorted(bfs_distances)
         assert all(d >= 2 and d % 2 == 0 for d in bfs_distances)
-        hamming_distances = [int(d) for d in report["hamming_distance_distribution"]]
-        assert hamming_distances == sorted(hamming_distances)
-        assert all(1 <= d <= 2 for d in hamming_distances)
+        umi_distances = [int(d) for d in report["umi_distance_distribution"]]
+        assert umi_distances == sorted(umi_distances)
+        assert all(1 <= d <= 2 for d in umi_distances)
         assert report["umis_output"] <= report["umis_input"]
         assert report["umis_input"] - report["umis_output"] == report["nodes_collapsed"]
         # The fraction is over all nodes in the input graph, not only the searched ones.
@@ -196,7 +195,7 @@ def test_graph_collapse_cli_rejects_an_unparseable_memory_limit(graph_pxl_file):
     assert "--memory option must be a positive integer" in cmd.output
 
 
-def test_graph_collapse_cli_hamming_threshold_zero_collapses_nothing(graph_pxl_file):
+def test_graph_collapse_cli_distance_threshold_zero_collapses_nothing(graph_pxl_file):
     """Distinct UMIs differ in at least one symbol, so a threshold of 0 renames none."""
     pxl_path = graph_pxl_file
 
@@ -210,7 +209,7 @@ def test_graph_collapse_cli_hamming_threshold_zero_collapses_nothing(graph_pxl_f
             d,
             "--design",
             "proxiome-v1",
-            "--hamming-threshold",
+            "--distance-threshold",
             "0",
         ]
         cmd = runner.invoke(cli.main_cli, args)
@@ -222,7 +221,7 @@ def test_graph_collapse_cli_hamming_threshold_zero_collapses_nothing(graph_pxl_f
         )
         assert report["targets_found"] == 0
         assert report["bfs_distance_distribution"] == {}
-        assert report["hamming_distance_distribution"] == {}
+        assert report["umi_distance_distribution"] == {}
         assert report["nodes_collapsed"] == 0
         assert report["umis_output"] == report["umis_input"]
 
@@ -259,3 +258,42 @@ def test_graph_collapse_cli_reads_each_anndata_once(graph_pxl_file, monkeypatch)
 
     assert cmd.exit_code == 0, cmd.output
     assert len(reads) == 2
+
+
+@pytest.mark.parametrize(
+    ("options", "metric", "threshold"),
+    [
+        ([], "levenshtein", 2),
+        (["--distance-metric", "hamming"], "hamming", 2),
+        (["--distance-threshold", "3"], "levenshtein", 3),
+    ],
+)
+def test_graph_collapse_cli_distance_options(
+    graph_pxl_file, options, metric, threshold
+):
+    """Matches stay within the threshold, and read accounting holds, for each metric."""
+    runner = CliRunner()
+    with tempfile.TemporaryDirectory() as d:
+        args = [
+            "single-cell-pna",
+            "graph-collapse",
+            str(graph_pxl_file),
+            "--output",
+            d,
+            "--design",
+            "proxiome-v1",
+            *options,
+        ]
+        cmd = runner.invoke(cli.main_cli, args)
+        assert cmd.exit_code == 0, cmd.output
+        report = json.loads(
+            (Path(d) / "graph-collapse" / "PNA055_Sample07_S7.report.json").read_text()
+        )
+
+    assert report["distance_metric"] == metric
+    assert report["distance_threshold"] == threshold
+    assert report["targets_found"] > 0
+    assert sum(report["umi_distance_distribution"].values()) == report["targets_found"]
+    assert all(1 <= int(d) <= threshold for d in report["umi_distance_distribution"])
+    assert report["umis_input"] - report["umis_output"] == report["nodes_collapsed"]
+    assert report["reads_output"] == report["reads_input"]

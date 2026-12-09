@@ -242,7 +242,7 @@ def test_renames_are_found_per_component_of_the_batch():
 
     select_batch(con, "edgelist", ["cell", "other"])
     params = CollapseParams(
-        n_threads=1, bfs_distance=2, hamming_threshold=1, max_degree=1
+        n_threads=1, bfs_distance=2, max_degree=1, distance_threshold=1
     )
     renames, stats = search_renames(fetch_batch_edges(con), params)
     store_renames(con, renames)
@@ -256,3 +256,50 @@ def test_renames_are_found_per_component_of_the_batch():
             ("cell", umi("CAAA"), umi("AAAA")),
         ]
     )
+
+
+def test_levenshtein_metric_finds_an_indel_rename():
+    """A UMI read with an indel is two edits but many substitutions from the true one.
+
+    H has two edges. L shares one of H's neighbors and is H read with an extra T
+    after the fourth base, so the rest of L is shifted by one and H's last base has
+    left the window. Hamming 2 keeps L apart; Levenshtein 2 renames it to H.
+    """
+    import pixelator_core
+
+    umi = pixelator_core.encode_dna_2bit
+    umi_h = umi("ACGTACGTACGTACGTACGTACGTACGT")
+    umi_l = umi("ACGTTACGTACGTACGTACGTACGTACG")
+    umi_g = umi("G" * 28)
+    con = duckdb.connect()
+    con.execute("CREATE TABLE edgelist (umi1 UBIGINT, umi2 UBIGINT, component VARCHAR)")
+    con.executemany(
+        "INSERT INTO edgelist VALUES (?, ?, ?)",
+        [
+            (umi_h, umi_g, "cell"),
+            (umi_h, umi("T" * 28), "cell"),
+            (umi_l, umi_g, "cell"),
+        ],
+    )
+    select_batch(con, "edgelist", ["cell"])
+
+    def renames_with(distance_metric):
+        params = CollapseParams(
+            n_threads=1,
+            bfs_distance=2,
+            max_degree=1,
+            distance_metric=distance_metric,
+            distance_threshold=2,
+        )
+        renames, stats = search_renames(fetch_batch_edges(con), params)
+        store_renames(con, renames)
+        pairs = con.execute("SELECT original, corrected FROM _renames").fetchall()
+        return pairs, stats
+
+    pairs, stats = renames_with("hamming")
+    assert pairs == []
+    assert stats["targets_found"] == 0
+
+    pairs, stats = renames_with("levenshtein")
+    assert pairs == [(umi_l, umi_h)]
+    assert stats["umi_distance_distribution"] == {2: 1}

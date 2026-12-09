@@ -3,9 +3,11 @@
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
+import logging
 import shutil
 
 import duckdb
+import pytest
 
 from pixelator.pna.graph_collapse.collapse import run_graph_collapse
 from pixelator.pna.pixeldataset.io import PxlFile
@@ -17,7 +19,6 @@ def _collapse(pxl_path, output_path, batch_edges):
         output_path,
         n_threads=2,
         bfs_distance=6,
-        hamming_threshold=2,
         umi1_length=28,
         umi2_length=28,
         report_collapsed_sequences=True,
@@ -111,3 +112,33 @@ def test_marker_sequences_are_carried_into_the_output(graph_pxl_file, tmp_path):
     with duckdb.connect(str(tmp_path / "without.pxl"), read_only=True) as con:
         n_without = con.execute("SELECT COUNT(*) FROM edgelist").fetchone()[0]
     assert n_with == n_without
+
+
+@pytest.mark.parametrize(
+    ("distance_metric", "distance_threshold", "warns"),
+    [
+        ("levenshtein", 0, True),
+        ("levenshtein", 1, True),
+        ("levenshtein", 2, False),
+        ("hamming", 1, False),
+    ],
+)
+def test_levenshtein_up_to_one_warns_that_it_is_checked_as_hamming(
+    graph_pxl_file, tmp_path, caplog, distance_metric, distance_threshold, warns
+):
+    with caplog.at_level(logging.WARNING, logger="pixelator.pna.graph_collapse"):
+        run_graph_collapse(
+            PxlFile(graph_pxl_file),
+            tmp_path / "out.pxl",
+            n_threads=2,
+            bfs_distance=6,
+            umi1_length=28,
+            umi2_length=28,
+            distance_metric=distance_metric,
+            distance_threshold=distance_threshold,
+        )
+
+    warned = any(
+        "checked as Hamming distance" in r.getMessage() for r in caplog.records
+    )
+    assert warned == warns

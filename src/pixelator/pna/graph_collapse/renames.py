@@ -17,6 +17,10 @@ import pixelator_core
 import pyarrow as pa
 
 from pixelator.common.duckdb_utils import quote_identifier
+from pixelator.pna.graph_collapse.constants import (
+    DEFAULT_DISTANCE_METRIC,
+    DEFAULT_DISTANCE_THRESHOLD,
+)
 from pixelator.pna.utils.two_bit_encoding import unpack_2bits
 
 _COUNT_COLUMNS = ("read_count", "uei_count", "corrected_read_count")
@@ -30,16 +34,19 @@ class CollapseParams:
     Attributes:
         n_threads: Passed to the binding as ``n_threads``.
         bfs_distance: Passed to the binding as ``bfs_threshold``.
-        hamming_threshold: Passed to the binding as ``hamming_threshold``.
         max_degree: Passed to the binding as ``max_degree``. Nodes with a higher
             degree are not searched.
+        distance_metric: Passed to the binding as ``distance_metric``:
+            ``"levenshtein"`` or ``"hamming"``.
+        distance_threshold: Passed to the binding as ``distance_threshold``.
 
     """
 
     n_threads: int
     bfs_distance: int
-    hamming_threshold: int
     max_degree: int
+    distance_metric: str = DEFAULT_DISTANCE_METRIC
+    distance_threshold: int = DEFAULT_DISTANCE_THRESHOLD
 
 
 def decode_umi(value: int, length: int) -> bytes:
@@ -94,8 +101,9 @@ def search_renames(
         edges["component_id"],
         params.n_threads,
         bfs_threshold=params.bfs_distance,
-        hamming_threshold=params.hamming_threshold,
         max_degree=params.max_degree,
+        distance_metric=params.distance_metric,
+        distance_threshold=params.distance_threshold,
     )
 
 
