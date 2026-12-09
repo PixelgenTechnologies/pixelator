@@ -59,13 +59,20 @@ logger = logging.getLogger(__name__)
     "--remove-incompatible",
     is_flag=True,
     default=False,
-    help="Remove antibodies that are incompatible with their component's called sample.",
+    help=(
+        "Remove hashing UMIs that belong to another sample than their component's "
+        "called sample, and the nodes this leaves outside the largest connected "
+        "piece of the component."
+    ),
 )
 @click.option(
     "--save-undetermined",
     is_flag=True,
     default=False,
-    help="Save components that could not be confidently assigned to any sample.",
+    help=(
+        "Save components that could not be confidently assigned to any sample. "
+        "They are included in the reports either way."
+    ),
 )
 @click.option(
     "--enrichment-threshold",
