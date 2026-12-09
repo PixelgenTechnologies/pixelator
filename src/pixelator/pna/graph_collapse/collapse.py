@@ -45,11 +45,9 @@ from pixelator.pna.graph_collapse.batches import (
     attach_input,
     component_sizes,
     detach_input,
-    plan_component_batches,
     select_batch,
 )
 from pixelator.pna.graph_collapse.constants import (
-    DEFAULT_BATCH_EDGES,
     DEFAULT_DISTANCE_METRIC,
     DEFAULT_DISTANCE_THRESHOLD,
 )
@@ -64,6 +62,7 @@ from pixelator.pna.graph_collapse.renames import (
 )
 from pixelator.pna.pixeldataset import read
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
+from pixelator.pna.utils.batching import DEFAULT_BATCH_EDGES, plan_component_batches
 
 logger = logging.getLogger(__name__)
 

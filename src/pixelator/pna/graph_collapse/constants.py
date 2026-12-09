@@ -18,7 +18,3 @@ DEFAULT_DISTANCE_METRIC = "levenshtein"
 # Maximum distance (inclusive), under the distance metric, between a searched node's UMI
 # and a candidate's UMI for the node to be collapsed into that candidate.
 DEFAULT_DISTANCE_THRESHOLD = 2
-
-# Components are collapsed and written in batches of about this many edges. A batch
-# holds whole components, so a larger component forms a batch of its own.
-DEFAULT_BATCH_EDGES = 20_000_000
