@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import polars as pl
+import psutil
 import pytest
 from joblib.externals.loky import get_reusable_executor, process_executor
 
@@ -97,6 +98,29 @@ def test_single_job_does_not_leak_duckdb_threads_to_parent(
     assert all(probe["pid"] == os.getpid() for probe in probes)
     assert all(probe["duckdb_threads"] == 1 for probe in probes)
     assert os.environ.get("PIXELATOR_DUCKDB_THREADS") == previous_duckdb_threads
+
+
+def test_parallel_workers_shut_down_when_generator_exits():
+    """Loky workers are terminated once _execute_computations_in_parallel finishes."""
+    manager = AnalysisManager([ThreadProbeTask()], n_cores=2)  # type: ignore
+
+    first_run_pids = {
+        probe["pid"]
+        for _, probe in manager._execute_computations_in_parallel(
+            [f"component{i}" for i in range(4)]
+        )
+    }
+    assert all(pid != os.getpid() for pid in first_run_pids)
+    assert not any(psutil.pid_exists(pid) for pid in first_run_pids)
+
+    second_run_pids = {
+        probe["pid"]
+        for _, probe in manager._execute_computations_in_parallel(
+            [f"component{i}" for i in range(4)]
+        )
+    }
+    assert second_run_pids.isdisjoint(first_run_pids)
+    assert not any(psutil.pid_exists(pid) for pid in second_run_pids)
 
 
 class FailingTask(PerComponentTask):

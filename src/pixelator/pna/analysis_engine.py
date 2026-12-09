@@ -290,6 +290,7 @@ class AnalysisManager:
         # affects the freshly spawned loky workers, not the parent process.
         previous_polars_max_threads = os.environ.get("POLARS_MAX_THREADS")
         os.environ["POLARS_MAX_THREADS"] = "1"
+        workers = None
         try:
             with (
                 parallel_config(
@@ -303,6 +304,7 @@ class AnalysisManager:
                     return_as="generator_unordered",
                 ) as parallel,
             ):
+                workers = getattr(parallel._backend, "_workers", None)
 
                 def func(component, analysis_to_run):
                     """Func.
@@ -349,6 +351,10 @@ class AnalysisManager:
                     )
                 )
         finally:
+            # LokyBackend.terminate() keeps its reusable worker pool alive for 300 s,
+            # holding each worker's peak RSS across the subsequent operations.
+            if workers is not None:
+                workers.terminate()
             if previous_polars_max_threads is None:
                 os.environ.pop("POLARS_MAX_THREADS", None)
             else:
