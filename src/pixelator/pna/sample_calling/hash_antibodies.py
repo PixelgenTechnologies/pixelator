@@ -87,3 +87,21 @@ class HashedAntibodyMapping(dict[str, list[str]]):
         """Hashing antibodies that are not mapped to any sample."""
         mapped = {ab for ab_list in self.values() for ab in ab_list}
         return self._hashing_antibodies - mapped
+
+    def to_marker_table(self, undetermined_sample_name: str) -> pl.DataFrame:
+        """Return one ``(marker, sample)`` row per hashing antibody.
+
+        Hashing antibodies that are not mapped to a sample get
+        ``undetermined_sample_name``, so their counts compete as one more sample.
+
+        Args:
+            undetermined_sample_name: Sample name for the unmapped antibodies.
+        """
+        rows = [(ab, sample) for sample, abs_ in self.items() for ab in abs_]
+        rows += [
+            (ab, undetermined_sample_name)
+            for ab in sorted(self.unmapped_hashing_antibodies)
+        ]
+        return pl.DataFrame(
+            rows, schema={"marker": pl.String, "sample": pl.String}, orient="row"
+        )
