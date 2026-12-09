@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0](https://github.com/PixelgenTechnologies/pixelator/compare/v0.33.0...v0.34.0) (2026-12-09)
+
+
+### Features
+
+* **sample-calling:** add --memory option to bound output pxl writer memory ([d42e515](https://github.com/PixelgenTechnologies/pixelator/commit/d42e5156fe996e477e20a35b2fe49969ec8c5d7a))
+
+
+### Bug Fixes
+
+* **pna:** shut down loky workers after parallel component execution ([d42e515](https://github.com/PixelgenTechnologies/pixelator/commit/d42e5156fe996e477e20a35b2fe49969ec8c5d7a))
+* **pna:** write null pxl files for samples without cells in sample calling ([#589](https://github.com/PixelgenTechnologies/pixelator/issues/589)) ([73baa98](https://github.com/PixelgenTechnologies/pixelator/commit/73baa98e3372b5b88520b25be66f7c0be2a75612))
+
 ## [0.33.0](https://github.com/PixelgenTechnologies/pixelator/compare/v0.32.1...v0.33.0) (2026-12-03)
 
 
