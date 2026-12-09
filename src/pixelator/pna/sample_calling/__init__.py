@@ -15,7 +15,10 @@ import pandas as pd
 import polars as pl
 
 from pixelator import __version__
-from pixelator.common.duckdb_utils import duckdb_escape_literal
+from pixelator.common.duckdb_utils import (
+    duckdb_escape_literal,
+    resolve_duckdb_temp_dir,
+)
 from pixelator.common.utils import validate_output_name
 from pixelator.pna.anndata import add_missing_adata_info, pna_edgelist_to_anndata
 from pixelator.pna.config.panel import (
@@ -272,7 +275,12 @@ def sample_calling(
     panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
     output_files: dict[str, Path] = {}
     component_rows: list[pl.DataFrame] = []
-    with tempfile.TemporaryDirectory(prefix="sample_calling_") as work_dir_name:
+    # The pool's edges go through this directory, so it lives where DuckDB spills.
+    spill_dir = resolve_duckdb_temp_dir()
+    spill_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix="sample_calling_", dir=spill_dir
+    ) as work_dir_name:
         work_dir = Path(work_dir_name)
         # All edges are prepared with the input session, and the session is
         # closed before any output file is opened.
