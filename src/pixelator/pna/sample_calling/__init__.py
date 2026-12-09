@@ -333,6 +333,7 @@ def sample_calling(
     enrichment_threshold: float = 10.0,
     remove_incompatible: bool = True,
     undetermined_sample_name: str = "undetermined",
+    memory_limit: int | None = None,
 ) -> list[Path]:
     """Split components of a pixel dataset by their sample.
 
@@ -356,6 +357,10 @@ def sample_calling(
             edgelist. Defaults to True.
         undetermined_sample_name: Name to use for undetermined components. Defaults to
             "undetermined".
+        memory_limit: Soft memory limit in bytes for the DuckDB connection that
+            writes each output file. When set, sorting the edgelist spills to
+            disk once the limit is reached. The worker processes and the
+            connection that reads the input are not covered by it.
 
     Returns:
         List of all output pxl files created.
@@ -459,7 +464,9 @@ def sample_calling(
                 hashing_antibody_mapping,
             )
 
-            with PixelFileWriter(target_path) as pxl_file_writer:
+            with PixelFileWriter(
+                target_path, memory_limit=memory_limit
+            ) as pxl_file_writer:
                 pxl_file_writer.write_metadata(metadata)
                 pxl_file_writer.write_panel(panel)
                 pxl_file_writer.write_edgelist(Path(tmp_edgelist_parquet.name))

@@ -110,3 +110,48 @@ def test_runs_ok(synthetic_hashed_pxl, synthetic_samplesheet):
             pxl = read(output)
             total_components += pxl.adata().obs.shape[0]
         assert total_components == N_CELLS
+
+
+def test_memory_limit_reaches_duckdb(
+    synthetic_hashed_pxl, synthetic_samplesheet, monkeypatch
+):
+    """--memory is a soft DuckDB limit, applied to the connections that write the outputs."""
+    seen = []
+
+    import pixelator.pna.sample_calling as sample_calling_module
+
+    original_close = sample_calling_module.PixelFileWriter.close
+
+    def recording_close(self):
+        # Read the setting off the connection that wrote the output, before it closes.
+        seen.append(
+            self.get_connection()
+            .execute("SELECT current_setting('memory_limit')")
+            .fetchone()[0]
+        )
+        original_close(self)
+
+    monkeypatch.setattr(sample_calling_module.PixelFileWriter, "close", recording_close)
+
+    runner = CliRunner()
+    with tempfile.TemporaryDirectory() as d:
+        cmd = runner.invoke(
+            cli.main_cli,
+            [
+                "single-cell-pna",
+                "sample-calling",
+                str(synthetic_hashed_pxl),
+                "--samplesheet",
+                str(synthetic_samplesheet),
+                "--remove-incompatible",
+                "--output",
+                d,
+                "--memory",
+                "2G",
+            ],
+        )
+
+    assert cmd.exit_code == 0, cmd.output
+    # 2G is 2000000000 bytes, which init_duckdb_conn expresses as 2000 MiB.
+    # One output file is written per sample, plus one for undetermined.
+    assert seen == ["1.9 GiB"] * (len(SAMPLE_NAMES) + 1)
