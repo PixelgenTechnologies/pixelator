@@ -19,8 +19,6 @@ from pixelator.pna.anndata import pna_edgelist_to_anndata
 from pixelator.pna.config.panel import PNAAntibodyPanel, collapsed_hashing_marker_id
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
 from pixelator.pna.sample_calling import (
-    _add_original_hash_counts_to_obs,
-    _markers_after_hash_collapse,
     create_final_report,
     create_sample_report,
     sample_calling,
@@ -28,6 +26,10 @@ from pixelator.pna.sample_calling import (
 )
 from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
+from pixelator.pna.sample_calling.output import (
+    _add_original_hash_counts_to_obs,
+    _markers_after_hash_collapse,
+)
 from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
 from tests.pna.sample_calling.synthetic_data import (
     ALL_HASHING_ANTIBODIES,
