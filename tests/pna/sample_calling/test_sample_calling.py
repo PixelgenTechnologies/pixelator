@@ -20,7 +20,6 @@ from pixelator.pna.config.panel import PNAAntibodyPanel, collapsed_hashing_marke
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
 from pixelator.pna.sample_calling import (
     _add_original_hash_counts_to_obs,
-    _collect_nodes_to_remove,
     _markers_after_hash_collapse,
     create_final_report,
     sample_calling,
@@ -28,6 +27,7 @@ from pixelator.pna.sample_calling import (
 )
 from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
+from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
 from tests.pna.sample_calling.synthetic_data import (
     ALL_HASHING_ANTIBODIES,
     ENRICHMENT_THRESHOLD,
@@ -658,56 +658,41 @@ def test_sample_calling_with_undetermined(
             )
 
 
-def test_collect_nodes_to_remove_panel_based_incompatible():
-    """_collect_nodes_to_remove uses panel hashing minus current sample (not other samples).
-
-    Regression: works with one sample in pool; incompatible = all panel hashes
-    minus current sample's, so hashes not in the samplesheet are still removed.
-    """
-    edgelist = pl.LazyFrame(
-        {
-            "component": ["c1", "c1"],
-            "umi1": [1, 2],
-            "umi2": [2, 3],
-            "marker_1": ["h1", "h2"],
-            "marker_2": ["h2", "h3"],
-        }
-    ).cast({"umi1": pl.UInt64, "umi2": pl.UInt64})
-    all_hashing_in_panel = {"h1", "h2", "h3"}
-    sample_antibodies = ["h2"]  # current sample B
-    result = _collect_nodes_to_remove(
-        edgelist,
-        all_hashing_in_panel=all_hashing_in_panel,
-        sample_antibodies=sample_antibodies,
+def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
+    """Removed incompatible, stranded and orphaned UMIs end up in obs, counted per side."""
+    panel = _panel(["X", "Y", "H-1", "H-2"], {"H-1", "H-2"})
+    edgelist = pl.DataFrame(
+        PRUNING_EDGES,
+        schema=["umi1", "umi2", "marker_1", "marker_2", "component"],
+        orient="row",
+    ).with_columns(
+        pl.col("umi1", "umi2").cast(pl.UInt64),
+        read_count=pl.lit(1, dtype=pl.UInt32),
     )
-    assert "umi" in result.columns
-    assert "cause" in result.columns
-    # Incompatible with B are h1 and h3; edges touch these -> some nodes to remove
-    assert result.height >= 1
+    target = tmp_path / "input.pxl"
+    with PixelFileWriter(target) as writer:
+        writer.write_edgelist(edgelist)
+        writer.write_panel(panel)
+        writer.write_adata(pna_edgelist_to_anndata(writer.get_connection(), panel))
+        writer.write_metadata({"sample_name": "input", "version": "0.1.0"})
 
-
-def test_collect_nodes_to_remove_one_sample_in_pool():
-    """With only one sample, incompatible = all panel hashes minus that sample's (no crash)."""
-    edgelist = pl.LazyFrame(
-        {
-            "component": ["c1"],
-            "umi1": [1],
-            "umi2": [2],
-            "marker_1": ["h1"],
-            "marker_2": ["h1"],
-        }
-    ).cast({"umi1": pl.UInt64, "umi2": pl.UInt64})
-    all_hashing_in_panel = {"h1", "h2", "h3"}
-    sample_antibodies = ["h1"]
-    result = _collect_nodes_to_remove(
-        edgelist,
-        all_hashing_in_panel=all_hashing_in_panel,
-        sample_antibodies=sample_antibodies,
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    sample_calling(
+        input_pxl=read(target),
+        hashing_antibody_mapping=PRUNING_MAPPING,
+        output_folder=out_dir,
+        remove_incompatible=True,
+        enrichment_threshold=1.5,
+        batch_edges=1,
     )
-    assert "umi" in result.columns
-    assert "cause" in result.columns
-    # Incompatible = {h2, h3}; no edges use those; single edge (1,2) stays, no stranded. No crash.
-    assert result.shape[1] == 2
+
+    obs = read(out_dir / "A.dehashed.pxl").adata().obs
+    assert obs.loc["c1", "removed_incompatible_hashes"] == 2
+    assert obs.loc["c1", "removed_stranded_nodes"] == 4
+    assert obs.loc["c1", "total_removed_in_sample_calling"] == 6
+    assert obs.loc["c2", "total_removed_in_sample_calling"] == 0
+    assert obs.loc["c1", "n_edges"] == 5
 
 
 class _FakeFilteredDataset:
