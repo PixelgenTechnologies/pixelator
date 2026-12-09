@@ -22,6 +22,7 @@ from pixelator.pna.sample_calling import (
     _add_original_hash_counts_to_obs,
     _markers_after_hash_collapse,
     create_final_report,
+    create_sample_report,
     sample_calling,
     warn_if_undetermined_has_high_enrichment,
 )
@@ -695,153 +696,28 @@ def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
     assert obs.loc["c1", "n_edges"] == 5
 
 
-class _FakeFilteredDataset:
-    """Minimal stand-in for ``PNAPixelDataset`` after ``filter()`` for report tests."""
-
-    def __init__(
-        self,
-        *,
-        component_ids: set[str],
-        hash_enrichment_factors: list[float] | None = None,
-        reads_in_component: list[int] | None = None,
-    ):
-        """Initialize the instance.
-
-        Args:
-            component_ids: Component ids.
-            hash_enrichment_factors: Hash enrichment factors.
-            reads_in_component: Reads in component.
-        """
-        self._component_ids = component_ids
-        self._hash_enrichment_factors = hash_enrichment_factors
-        self._reads_in_component = reads_in_component
-
-    def components(self) -> set[str]:
-        """Components.
-
-        Returns:
-            Result (set[str]).
-        """
-        return self._component_ids
-
-    def adata(
-        self,
-        add_log1p_transform: bool = True,
-        add_clr_transform: bool = True,
-    ) -> anndata.AnnData:
-        """Adata.
-
-        Args:
-            add_log1p_transform: Add log1p transform.
-            add_clr_transform: Add clr transform.
-        """
-        assert self._hash_enrichment_factors is not None
-        n = len(self._hash_enrichment_factors)
-        # Explicit string obs index avoids AnnData ImplicitModificationWarning on index coercion.
-        obs_index = [f"comp_{i}" for i in range(n)]
-        obs = {"hash_enrichment_factor": self._hash_enrichment_factors}
-        if self._reads_in_component is not None:
-            assert len(self._reads_in_component) == n
-            obs["reads_in_component"] = self._reads_in_component
-        return anndata.AnnData(
-            X=np.zeros((n, 1)),
-            obs=pd.DataFrame(obs, index=obs_index),
-        )
-
-
-class _FakeMergedDataset:
-    """Merged post-sample-calling ``PNAPixelDataset`` stand-in for report tests."""
-
-    def __init__(
-        self,
-        *,
-        all_components: set[str],
-        undetermined_components: set[str] | None,
-        enrichment_factors_per_sample: dict[str, list[float]],
-        reads_in_component_per_sample: dict[str, list[int]] | None = None,
-    ):
-        """Initialize the instance.
-
-        Args:
-            all_components: All components.
-            undetermined_components: Undetermined components.
-            enrichment_factors_per_sample: Hash enrichment factors per sample.
-            reads_in_component_per_sample: Reads in component, per sample.
-        """
-        self._all_components = all_components
-        self._undetermined_components = undetermined_components
-        self._enrichment_factors_per_sample = enrichment_factors_per_sample
-        self._reads_in_component_per_sample = reads_in_component_per_sample or {}
-
-    def components(self) -> set[str]:
-        """Components.
-
-        Returns:
-            Result (set[str]).
-        """
-        return self._all_components
-
-    def sample_names(self) -> set[str]:
-        """Sample names.
-
-        Returns:
-            Result (set[str]).
-        """
-        return set(self._enrichment_factors_per_sample.keys())
-
-    def filter(
-        self,
-        samples=None,
-        components=None,
-        markers=None,
-    ) -> _FakeFilteredDataset:
-        """Filter.
-
-        Args:
-            samples: samples.
-            components: components.
-            markers: markers.
-        """
-        if samples == "undetermined":
-            if self._undetermined_components is None:
-                raise ValueError(
-                    "One or more of the specified samples do not exist in the dataset."
-                )
-            return _FakeFilteredDataset(
-                component_ids=self._undetermined_components,
-                hash_enrichment_factors=self._enrichment_factors_per_sample.get(
-                    "undetermined"
-                ),
-                reads_in_component=self._reads_in_component_per_sample.get(
-                    "undetermined"
-                ),
-            )
-        if samples not in self._enrichment_factors_per_sample:
-            raise ValueError(
-                "One or more of the specified samples do not exist in the dataset."
-            )
-        return _FakeFilteredDataset(
-            component_ids=set(),
-            hash_enrichment_factors=self._enrichment_factors_per_sample[samples],
-            reads_in_component=self._reads_in_component_per_sample.get(samples),
-        )
+def _components(rows: list[tuple[str, str, float, int]]) -> pl.DataFrame:
+    """Components of a sample calling result: (component, sample, enrichment, reads)."""
+    return pl.DataFrame(
+        rows,
+        schema=["component", "sample", "hash_enrichment_factor", "output_reads"],
+        orient="row",
+    ).with_columns(
+        input_reads=pl.col("output_reads") + 1,
+        removed_incompatible_hashes=pl.lit(2),
+    )
 
 
 def test_create_final_report_works_when_no_undetermined_sample():
     """When ``undetermined`` is not a sample, the success rate is 100% and all reads count as output."""
-    ds = _FakeMergedDataset(
-        all_components={"c1", "c2", "c3"},
-        undetermined_components=None,
-        enrichment_factors_per_sample={
-            "PBMC": [10.0, 9.5],
-            "Raji": [8.0],
-        },
-        reads_in_component_per_sample={
-            "PBMC": [30, 20],
-            "Raji": [15],
-        },
+    components = _components(
+        [
+            ("c1", "PBMC", 10.0, 30),
+            ("c2", "PBMC", 9.5, 20),
+            ("c3", "Raji", 8.0, 15),
+        ]
     )
-    report = create_final_report(ds, input_reads=30 + 20 + 15)  # type: ignore[arg-type]
+    report = create_final_report(components, input_reads=30 + 20 + 15)
 
     assert report.sample_id == "all"
     assert report.product_id == "single-cell-pna"
@@ -857,23 +733,19 @@ def test_create_final_report_works_when_no_undetermined_sample():
 
 
 def test_create_final_report_percentage_excludes_undetermined_components():
-    """Success rate is 1 minus the fraction of components in the undetermined sample.
+    """Success rate is 1 minus the fraction of undetermined components.
 
     Reads in the undetermined sample must not count toward output_reads.
     """
-    ds = _FakeMergedDataset(
-        all_components={"a", "b", "c", "d"},
-        undetermined_components={"d"},
-        enrichment_factors_per_sample={
-            "PBMC": [10.0, 10.0, 10.0],
-            "undetermined": [1.2],
-        },
-        reads_in_component_per_sample={
-            "PBMC": [10, 20, 30],
-            "undetermined": [100],
-        },
+    components = _components(
+        [
+            ("a", "PBMC", 10.0, 10),
+            ("b", "PBMC", 10.0, 20),
+            ("c", "PBMC", 10.0, 30),
+            ("d", "undetermined", 1.2, 100),
+        ]
     )
-    report = create_final_report(ds, input_reads=10 + 20 + 30 + 100)  # type: ignore[arg-type]
+    report = create_final_report(components, input_reads=10 + 20 + 30 + 100)
 
     assert report.number_of_components == 4
     assert report.percentage_of_components_successfully_called == pytest.approx(0.75)
@@ -884,14 +756,11 @@ def test_create_final_report_percentage_excludes_undetermined_components():
 
 
 def test_create_final_report_zero_success_when_all_components_undetermined():
-    """When every component belongs to ``undetermined``, the success rate and output reads are 0."""
-    ds = _FakeMergedDataset(
-        all_components={"x", "y"},
-        undetermined_components={"x", "y"},
-        enrichment_factors_per_sample={"undetermined": [1.1, 1.2]},
-        reads_in_component_per_sample={"undetermined": [500, 700]},
+    """When every component is undetermined, the success rate and output reads are 0."""
+    components = _components(
+        [("x", "undetermined", 1.1, 500), ("y", "undetermined", 1.2, 700)]
     )
-    report = create_final_report(ds, input_reads=1200)  # type: ignore[arg-type]
+    report = create_final_report(components, input_reads=1200)
 
     assert report.number_of_components == 2
     assert report.percentage_of_components_successfully_called == 0.0
@@ -899,6 +768,55 @@ def test_create_final_report_zero_success_when_all_components_undetermined():
     assert report.input_reads == 1200
     # Every read ended up in undetermined, so none count as output.
     assert report.output_reads == 0
+
+
+def test_create_final_report_raises_without_components():
+    """An empty result points at the samplesheet."""
+    with pytest.raises(ValueError, match="no components"):
+        create_final_report(_components([]), input_reads=0)
+
+
+def test_create_sample_report_sums_the_sample_components():
+    """A sample report counts and sums only that sample's components."""
+    components = _components(
+        [("a", "PBMC", 10.0, 10), ("b", "PBMC", 12.0, 20), ("c", "Raji", 11.0, 5)]
+    )
+    report = create_sample_report(components, "PBMC")
+    assert report.sample_id == "PBMC"
+    assert report.number_of_components == 2
+    assert report.number_of_incompatible_hashes_removed == 4
+    assert report.input_reads == 32
+    assert report.output_reads == 30
+
+
+def test_sample_calling_skips_the_undetermined_file_but_keeps_its_components(
+    synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path
+):
+    """Without ``write_undetermined`` no file is written, but the result still has them."""
+    result = sample_calling(
+        input_pxl=read(synthetic_hashed_pxl),
+        hashing_antibody_mapping=synthetic_hashing_mapping,
+        output_folder=tmp_path,
+        remove_incompatible=True,
+        enrichment_threshold=ENRICHMENT_THRESHOLD,
+        write_undetermined=False,
+    )
+
+    assert sorted(result.output_files) == sorted(SAMPLE_NAMES)
+    assert sorted(p.name for p in tmp_path.glob("*.dehashed.pxl")) == sorted(
+        f"{name}.dehashed.pxl" for name in SAMPLE_NAMES
+    )
+    undetermined = result.components.filter(pl.col("sample") == "undetermined")
+    assert undetermined.height == N_UNDETERMINED
+    assert (undetermined["input_reads"] == undetermined["output_reads"]).all()
+    assert result.components.height == N_CELLS
+    input_obs = read(synthetic_hashed_pxl).adata().obs
+    assert result.input_reads == int(input_obs["reads_in_component"].sum())
+    for name, path in result.output_files.items():
+        obs = read(path).adata().obs
+        rows = result.components.filter(pl.col("sample") == name)
+        assert sorted(rows["component"]) == sorted(obs.index)
+        assert rows["output_reads"].sum() == obs["reads_in_component"].sum()
 
 
 def test_warn_if_undetermined_has_high_enrichment_logs_when_fraction_above_five_percent(
