@@ -56,65 +56,25 @@ class HashedAntibodyMapping(dict[str, list[str]]):
     @classmethod
     def from_samplesheet(
         cls,
-        samplesheet_df: pl.DataFrame,
+        samplesheet: pl.DataFrame,
         all_hashing_antibodies: list[str] | set[str],
-        pool_name: str,
     ) -> "HashedAntibodyMapping":
-        """Create a HashedAntibodyMapping from a samplesheet and a full list of hashing antibodies.
+        """Create a HashedAntibodyMapping from validated samplesheet rows.
+
+        Each sample gets the hashing antibodies whose name ends in ``-<hash_index>``.
 
         Args:
-            samplesheet_df: Must have columns pool, sample, hash_index.
-            all_hashing_antibodies: Full list/set of hashing antibodies (e.g. from panel). Required.
-            pool_name: Pool to filter by in the samplesheet.
+            samplesheet: The rows of one pool, with the columns ``sample`` and
+                ``hash_index``, as returned by ``read_samplesheet``.
+            all_hashing_antibodies: Full list/set of hashing antibodies (e.g. from panel).
         """
-        if "hash_index" not in samplesheet_df.columns:
-            raise ValueError(
-                "The samplesheet is missing the 'hash_index' column. "
-                "Add a column with that exact name and put one number per row (1, 2, 3, ...) "
-                "so each row matches the numeric suffix on hashing antibody names in your panel "
-                "(for example names ending in -1, -2)."
-            )
-        if not (
-            samplesheet_df["hash_index"].dtype.is_integer()
-            and samplesheet_df.select((pl.col("hash_index") > 0).all()).item()
-        ):
-            raise ValueError(
-                "The 'hash_index' column must use an integer type (whole numbers such as 1, 2, 3, etc "
-                "not decimals or text). Fix your spreadsheet or CSV so values are plain integers "
-                "(no decimal points), or cast the column in code to an integer dtype."
-            )
-        if "pool" not in samplesheet_df.columns:
-            raise ValueError(
-                "The samplesheet is missing the 'pool' column. "
-                "Add a column named exactly 'pool' and fill it with the pool identifier for each row; "
-                "those values must include the pool name used for your run (the same pool you pass "
-                "or that is inferred from the input file)."
-            )
-        if "sample" not in samplesheet_df.columns:
-            raise ValueError(
-                "The samplesheet is missing the 'sample' column. "
-                "Add a column named exactly 'sample' and put the sample name for each row there."
-            )
-
         hash_antibodies = set(all_hashing_antibodies)
-        mapping = {}
-        for row in (
-            samplesheet_df.filter(pl.col("pool") == pool_name)
-            .select("sample", "hash_index")
-            .iter_rows(named=True)
-        ):
-            sample = row["sample"]
-            hash_index = str(row["hash_index"])
-            mapping[sample] = sorted(
-                [ab for ab in hash_antibodies if ab.endswith(f"-{hash_index}")]
+        mapping = {
+            str(row["sample"]): sorted(
+                ab for ab in hash_antibodies if ab.endswith(f"-{row['hash_index']}")
             )
-
-        if not mapping:
-            raise ValueError(
-                f"No matching entries found in samplesheet for pool '{pool_name}'. "
-                + "Please make sure that the pool column in the samplesheet matches the pool name "
-                + "derived from the input file."
-            )
+            for row in samplesheet.select("sample", "hash_index").iter_rows(named=True)
+        }
         return cls(mapping, all_hashing_antibodies=sorted(hash_antibodies))
 
     @property

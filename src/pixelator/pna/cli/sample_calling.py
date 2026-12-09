@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 
 import click
-import polars as pl
 
 from pixelator.common.utils import (
     create_output_stage_dir,
@@ -15,7 +14,6 @@ from pixelator.common.utils import (
     log_step_start,
     sanity_check_inputs,
     timer,
-    validate_output_name,
     write_parameters_file,
 )
 from pixelator.pna import read
@@ -33,6 +31,7 @@ from pixelator.pna.sample_calling.report import (
     SampleCallingSampleReport,
     SampleCallingTotalReport,
 )
+from pixelator.pna.sample_calling.samplesheet import read_samplesheet
 
 logger = logging.getLogger(__name__)
 
@@ -128,16 +127,13 @@ def sample_calling_cli(
             "Sample calling requires hashing markers on the panel. "
             "No marker is flagged in the sample_hashing column."
         )
-    samplesheet_df = pl.read_csv(samplesheet)
-    _reject_reserved_samplesheet_names(
-        samplesheet_df["sample"].to_list(),
-        undetermined_sample_name,
-    )
-
     hashed_antibodies = HashedAntibodyMapping.from_samplesheet(
-        samplesheet_df,
+        read_samplesheet(
+            samplesheet,
+            pool_name=pool_name,
+            undetermined_sample_name=undetermined_sample_name,
+        ),
         all_hashing_antibodies=hashing_antibodies_in_panel,
-        pool_name=pool_name,
     )
 
     input_pxl_dataset = read(Path(input_pxl_file))
@@ -228,30 +224,6 @@ def sample_calling_cli(
         undetermined_pxl.unlink(missing_ok=True)
 
 
-def _reject_reserved_samplesheet_names(
-    sample_names: list, undetermined_sample_name: str
-) -> None:
-    """Reject samplesheet names that cannot be used for the sample's output files.
-
-    Names reserved for components that were not called are rejected, and so is
-    any name that is not a plain file name (see ``validate_output_name``).
-    """
-    for sample_name in sample_names:
-        validate_output_name(sample_name, kind="samplesheet sample name")
-    if "undetermined" in sample_names:
-        raise ValueError(
-            "The sample 'undetermined' is not allowed in the samplesheet as it "
-            "is reserved for undetermined components. Please edit your "
-            "samplesheet to use a different sample name."
-        )
-    if undetermined_sample_name in sample_names:
-        raise ValueError(
-            f"The sample '{undetermined_sample_name}' is not allowed in the samplesheet as it "
-            "is reserved for undetermined components. Please edit your "
-            "samplesheet to use a different sample name."
-        )
-
-
 def _pass_through_null_sample_calling(
     ctx,
     *,
@@ -263,28 +235,15 @@ def _pass_through_null_sample_calling(
 ) -> None:
     """Write a null pxl for every samplesheet sample in this pool.
 
-    A missing or unmatched samplesheet is a configuration error and still
-    raises. Samples that the sheet names are kept so they show up downstream.
-    Reserved sample names are rejected the same way as a successful run.
-    Panel metadata from the pool file is copied onto each null file.
+    The samplesheet is validated the same way as in a successful run, so a bad
+    samplesheet still fails. Samples that the sheet names are kept so they show
+    up downstream. Panel metadata from the pool file is copied onto each null file.
     """
-    samplesheet_df = pl.read_csv(samplesheet)
-    if "pool" not in samplesheet_df.columns or "sample" not in samplesheet_df.columns:
-        raise ValueError(
-            "The samplesheet must contain 'pool' and 'sample' columns to "
-            "pass a null pxl file through sample calling."
-        )
-    _reject_reserved_samplesheet_names(
-        samplesheet_df["sample"].to_list(),
-        f"{pool_name}_undetermined",
-    )
-    sample_names = samplesheet_df.filter(pl.col("pool") == pool_name)[
-        "sample"
-    ].to_list()
-    if not sample_names:
-        raise ValueError(
-            f"No matching entries found in samplesheet for pool '{pool_name}'."
-        )
+    sample_names = read_samplesheet(
+        samplesheet,
+        pool_name=pool_name,
+        undetermined_sample_name=f"{pool_name}_undetermined",
+    )["sample"].to_list()
 
     for sample_name in sample_names:
         _write_null_sample_outputs(
