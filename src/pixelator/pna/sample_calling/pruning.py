@@ -27,6 +27,12 @@ from pixelator.pna.utils.batching import DEFAULT_BATCH_EDGES, plan_component_bat
 
 FINAL_EDGELIST_VIEW = "final_edgelist"
 
+REMOVAL_COLUMNS = [
+    "removed_incompatible_hashes",
+    "removed_stranded_nodes",
+    "total_removed_in_sample_calling",
+]
+
 _INCOMPATIBLE_TABLE = "incompatible_umis"
 _STRANDED_TABLE = "stranded_umis"
 
@@ -231,15 +237,25 @@ def prune_components(
     work_dir: Path,
     undetermined_sample_name: str,
     batch_edges: int = DEFAULT_BATCH_EDGES,
+    remove_incompatible: bool = True,
 ) -> pl.DataFrame:
     """Remove incompatible hashing UMIs and the pieces they leave behind.
 
     Creates the ``final_edgelist`` view on ``con``. It reads a parquet file in
-    ``work_dir``, which must outlive the view.
+    ``work_dir``, which must outlive the view. Without ``remove_incompatible``
+    the view holds every edge and nothing is removed.
 
     Returns:
         The ``removal_stats`` of the components that lost UMIs.
     """
+    if not remove_incompatible:
+        con.execute(
+            f"CREATE OR REPLACE TEMP VIEW {FINAL_EDGELIST_VIEW} AS SELECT * FROM edgelist"
+        )
+        return pl.DataFrame(
+            schema={"component": pl.String}
+            | {column: pl.Int64 for column in REMOVAL_COLUMNS}
+        )
     filtered_path = work_dir / "filtered_edgelist.parquet"
     remove_incompatible_edges(con, filtered_path, undetermined_sample_name)
     find_stranded_nodes(con, filtered_path, work_dir, batch_edges)

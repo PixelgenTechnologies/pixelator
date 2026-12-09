@@ -125,7 +125,7 @@ def test_memory_limit_reaches_every_duckdb_connection(
     samplesheet = tmp_path / "samplesheet.csv"
     samplesheet.write_text(synthetic_samplesheet.read_text() + f"{POOL_NAME},Empty,9\n")
 
-    import pixelator.pna.sample_calling as sample_calling_module
+    import pixelator.pna.sample_calling.output as output_module
 
     limits = []
     original_connect = duckdb.connect
@@ -138,7 +138,7 @@ def test_memory_limit_reaches_every_duckdb_connection(
         return con
 
     writer_limits = []
-    original_close = sample_calling_module.PixelFileWriter.close
+    original_close = output_module.PixelFileWriter.close
 
     def recording_close(self):
         # Read the setting off the connection that wrote the output, before it closes.
@@ -150,7 +150,7 @@ def test_memory_limit_reaches_every_duckdb_connection(
         original_close(self)
 
     monkeypatch.setattr(duckdb, "connect", recording_connect)
-    monkeypatch.setattr(sample_calling_module.PixelFileWriter, "close", recording_close)
+    monkeypatch.setattr(output_module.PixelFileWriter, "close", recording_close)
 
     runner = CliRunner()
     with tempfile.TemporaryDirectory() as d:
