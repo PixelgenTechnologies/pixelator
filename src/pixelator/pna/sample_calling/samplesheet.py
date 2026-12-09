@@ -26,14 +26,16 @@ def read_samplesheet(
             It cannot be used as a sample name.
 
     Returns:
-        The rows of ``pool_name``, with the columns ``sample`` (string) and
-        ``hash_index`` (positive integer).
+        The distinct ``(sample, hash_index)`` rows of ``pool_name``, with the
+        columns ``sample`` (string) and ``hash_index`` (positive integer). A
+        sample that appears on several rows with the same ``hash_index``, as
+        when it is resequenced, is returned once.
 
     Raises:
         ValueError: If a column is missing, a ``hash_index`` is not a positive
             integer, a sample name cannot be used as an output file name or is
-            reserved, the pool has no rows, or the pool repeats a sample name
-            or a ``hash_index``.
+            reserved, the pool has no rows, a sample has more than one
+            ``hash_index``, or a ``hash_index`` belongs to more than one sample.
     """
     samplesheet = pl.read_csv(
         path, schema_overrides={"pool": pl.String, "sample": pl.String}
@@ -42,8 +44,12 @@ def read_samplesheet(
     _check_hash_index(samplesheet["hash_index"])
     _check_sample_names(samplesheet["sample"].to_list(), undetermined_sample_name)
 
-    pool_rows = samplesheet.filter(pl.col("pool") == pool_name).select(
-        "sample", "hash_index"
+    # Resequenced samples repeat their row with another file path, so rows are
+    # compared on the columns that matter here.
+    pool_rows = (
+        samplesheet.filter(pl.col("pool") == pool_name)
+        .select("sample", "hash_index")
+        .unique(maintain_order=True)
     )
     if pool_rows.is_empty():
         raise ValueError(
@@ -56,8 +62,9 @@ def read_samplesheet(
         if not repeated.is_empty():
             raise ValueError(
                 f"The samplesheet repeats the {column} value(s) "
-                f"{sorted(set(repeated.to_list()))} in pool '{pool_name}'. "
-                f"Each sample in a pool needs its own row and its own hash_index."
+                f"{sorted(set(repeated.to_list()))} in pool '{pool_name}' with "
+                f"different values in the other column. Each sample in a pool needs "
+                f"a single hash_index, and each hash_index a single sample."
             )
     return pool_rows
 

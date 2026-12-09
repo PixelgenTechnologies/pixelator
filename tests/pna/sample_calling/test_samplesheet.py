@@ -96,14 +96,24 @@ def test_read_samplesheet_raises_on_sample_names_that_are_not_file_names(
         _read(path)
 
 
-def test_read_samplesheet_raises_on_duplicate_sample_in_pool(tmp_path):
-    """A sample listed twice in a pool is rejected instead of silently overwritten."""
+def test_read_samplesheet_merges_repeated_rows_of_a_resequenced_sample(tmp_path):
+    """Rows that only differ in other columns, such as a file path, count once."""
+    path = _write(
+        tmp_path,
+        "pool,sample,hash_index,path\n"
+        "p,A,1,run1.fastq.gz\np,A,1,run2.fastq.gz\np,B,2,run1.fastq.gz\n",
+    )
+    assert _read(path).rows() == [("A", 1), ("B", 2)]
+
+
+def test_read_samplesheet_raises_on_sample_with_two_hash_indices(tmp_path):
+    """A sample listed with different hash indices is rejected instead of silently overwritten."""
     path = _write(tmp_path, "pool,sample,hash_index\np,A,1\np,A,2\n")
     with pytest.raises(ValueError, match="repeats the sample value"):
         _read(path)
 
 
-def test_read_samplesheet_raises_on_duplicate_hash_index_in_pool(tmp_path):
+def test_read_samplesheet_raises_on_hash_index_shared_by_two_samples(tmp_path):
     """Two samples of a pool cannot share a hash_index."""
     path = _write(tmp_path, "pool,sample,hash_index\np,A,1\np,B,1\n")
     with pytest.raises(ValueError, match="repeats the hash_index value"):
