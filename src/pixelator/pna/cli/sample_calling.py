@@ -19,7 +19,7 @@ from pixelator.common.utils import (
     write_parameters_file,
 )
 from pixelator.pna import read
-from pixelator.pna.cli.common import output_option
+from pixelator.pna.cli.common import memory_option, output_option
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.pixeldataset import NullPxlFileError
 from pixelator.pna.pixeldataset.io import PxlFile, write_null_pxl
@@ -77,6 +77,7 @@ logger = logging.getLogger(__name__)
     "Default is 10.0.",
 )
 @output_option
+@memory_option
 @click.pass_context
 @timer
 def sample_calling_cli(
@@ -87,6 +88,7 @@ def sample_calling_cli(
     save_undetermined: bool,
     enrichment_threshold: float,
     output,
+    memory: int | None,
 ):
     """Map components to samples in sample-hashed datasets."""
     log_step_start(
@@ -97,6 +99,7 @@ def sample_calling_cli(
         remove_incompatible=remove_incompatible,
         save_undetermined=save_undetermined,
         enrichment_threshold=enrichment_threshold,
+        memory=memory,
     )
     # some basic sanity check on the input files
     sanity_check_inputs(input_files=input_pxl_file, allowed_extensions=("pxl",))
@@ -145,6 +148,7 @@ def sample_calling_cli(
         remove_incompatible=remove_incompatible,
         enrichment_threshold=enrichment_threshold,
         undetermined_sample_name=undetermined_sample_name,
+        memory_limit=memory,
     )
 
     for pxl_file in output_files:
