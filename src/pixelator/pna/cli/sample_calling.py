@@ -122,6 +122,11 @@ def sample_calling_cli(
     # is capped by --memory.
     with duckdb_memory_limit(memory):
         pool_metadata = PxlFile(Path(input_pxl_file)).metadata()
+        samplesheet_df = read_samplesheet(
+            samplesheet,
+            pool_name=pool_name,
+            undetermined_sample_name=undetermined_sample_name,
+        )
         try:
             input_pxl_dataset = read(Path(input_pxl_file))
             panel_info = PNAAntibodyPanel.from_pxl_dataset(input_pxl_dataset)
@@ -129,7 +134,7 @@ def sample_calling_cli(
             logger.warning("%s", exc)
             _pass_through_null_sample_calling(
                 ctx,
-                samplesheet=samplesheet,
+                sample_names=samplesheet_df["sample"].to_list(),
                 pool_name=pool_name,
                 null_reason=exc.reason,
                 sample_calling_output=sample_calling_output,
@@ -143,12 +148,7 @@ def sample_calling_cli(
                 "No marker is flagged in the sample_hashing column."
             )
         hashed_antibodies = HashedAntibodyMapping.from_samplesheet(
-            read_samplesheet(
-                samplesheet,
-                pool_name=pool_name,
-                undetermined_sample_name=undetermined_sample_name,
-            ),
-            all_hashing_antibodies=hashing_antibodies_in_panel,
+            samplesheet_df, all_hashing_antibodies=hashing_antibodies_in_panel
         )
 
         result = sample_calling(
@@ -201,24 +201,17 @@ def sample_calling_cli(
 def _pass_through_null_sample_calling(
     ctx,
     *,
-    samplesheet: str,
+    sample_names: list[str],
     pool_name: str,
     null_reason: str,
     sample_calling_output: Path,
     pool_metadata: dict | None = None,
 ) -> None:
-    """Write a null pxl for every samplesheet sample in this pool.
+    """Write a null pxl for each of the given samples of this pool.
 
-    The samplesheet is validated the same way as in a successful run, so a bad
-    samplesheet still fails. Samples that the sheet names are kept so they show
-    up downstream. Panel metadata from the pool file is copied onto each null file.
+    Samples that the samplesheet names are kept so they show up downstream.
+    Panel metadata from the pool file is copied onto each null file.
     """
-    sample_names = read_samplesheet(
-        samplesheet,
-        pool_name=pool_name,
-        undetermined_sample_name=f"{pool_name}_undetermined",
-    )["sample"].to_list()
-
     for sample_name in sample_names:
         write_null_pxl(
             sample_calling_output / f"{sample_name}.dehashed.pxl",
