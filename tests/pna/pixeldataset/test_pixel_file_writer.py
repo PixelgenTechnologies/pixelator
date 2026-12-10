@@ -79,8 +79,8 @@ class TestPixelFileWriter:
                 "SELECT current_setting('memory_limit')"
             ).fetchone()[0]
             threads = con.execute("SELECT current_setting('threads')").fetchone()[0]
-        # 2G is 2000000000 bytes, which init_duckdb_conn expresses as 2000 MiB.
-        assert memory_limit == "1.9 GiB"
+        # 2G is 2000000000 bytes (~1.86 GiB, formatted by DuckDB as 1.8 GiB).
+        assert memory_limit == "1.8 GiB"
         assert threads == 3
 
     def test_open_defaults_temp_directory_to_tmp(self, tmp_path, monkeypatch):
