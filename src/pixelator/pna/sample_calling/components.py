@@ -64,8 +64,8 @@ def count_original_hashes(
 ) -> pl.DataFrame:
     """Count the UMIs of every hashing antibody in each component of the input.
 
-    These are the counts as they were before sample calling, counted per side
-    (``umi1`` and ``umi2``) as in the count matrix.
+    These are the counts as they were before sample calling, the number of
+    distinct UMIs carrying each antibody, as in the count matrix.
 
     Args:
         con: A connection with an ``edgelist`` table.

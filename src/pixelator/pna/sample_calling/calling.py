@@ -20,8 +20,8 @@ def call_samples(
 ) -> pl.DataFrame:
     """Call the sample of every component of the ``edgelist`` view on ``con``.
 
-    The hash count of a sample is the number of UMIs carrying one of its hashing
-    antibodies, counted per side (``umi1`` and ``umi2``) as in the count matrix.
+    The hash count of a sample is the number of distinct UMIs carrying one of its
+    hashing antibodies, as in the count matrix.
     Unmapped hashing antibodies count towards ``undetermined_sample_name``.
 
     A component is called as the sample with the highest hash count when its
@@ -54,6 +54,8 @@ def call_samples(
         f"""
         CREATE OR REPLACE TEMP TABLE {CALLS_TABLE} AS
         WITH hash_umis AS (
+            -- A UMI carries its marker in marker_1 when it is a umi1 and in
+            -- marker_2 when it is a umi2, so both sides are counted and added.
             SELECT e.component, h.sample, COUNT(DISTINCT e.umi1) AS n
             FROM edgelist e JOIN {HASH_MAP_TABLE} h ON e.marker_1 = h.marker
             GROUP BY ALL

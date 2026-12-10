@@ -145,12 +145,13 @@ def test_call_samples_matches_the_count_matrix(
     )
 
 
-def test_count_original_hashes_counts_each_side_and_includes_every_antibody():
-    """Each hashing antibody has a column, counted per side, and 0 where it is missing."""
+def test_count_original_hashes_counts_both_sides_and_includes_every_antibody():
+    """Each hashing antibody has a column counting its UMIs on both sides, and 0 where it is missing."""
     con = _edgelist_connection(
         [
-            (1, 1, "H-1", "H-1", "c1"),  # the same UMI value on both sides counts twice
-            (1, 2, "H-1", "X", "c1"),  # a repeated UMI counts once
+            (1, 2, "H-1", "X", "c1"),  # a umi1 carrying H-1
+            (1, 3, "H-1", "X", "c1"),  # a repeated UMI counts once
+            (4, 5, "X", "H-1", "c1"),  # a umi2 carrying H-1
             (3, 4, "X", "H-2", "c2"),
             (5, 6, "X", "Y", "c3"),  # no hashing antibody
         ]
@@ -209,9 +210,9 @@ _TWO_SAMPLES = HashedAntibodyMapping(
 )
 
 
-def test_call_samples_counts_each_side_separately():
-    """An A-side and a B-side UMI with the same value are two UMIs, as in the counts."""
-    con = _edgelist_connection([(1, 1, "H-1", "H-1", "c1"), (2, 3, "X", "X", "c1")])
+def test_call_samples_counts_hashing_umis_on_both_sides():
+    """A hashing antibody on a umi1 and on a umi2 counts two UMIs, as in the counts."""
+    con = _edgelist_connection([(1, 2, "H-1", "X", "c1"), (3, 4, "X", "H-1", "c1")])
     calls = call_samples(con, _TWO_SAMPLES, 1.5)
     assert calls.row(0, named=True) == {
         "component": "c1",
@@ -712,7 +713,7 @@ def _call_pruning_input(input_path: Path, out_dir: Path) -> None:
 
 
 def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
-    """Removed incompatible, stranded and orphaned UMIs end up in obs, counted per side."""
+    """Removed incompatible, stranded and orphaned UMIs end up in obs."""
     _write_pruning_input(tmp_path / "input.pxl")
     _call_pruning_input(tmp_path / "input.pxl", tmp_path / "out")
 
