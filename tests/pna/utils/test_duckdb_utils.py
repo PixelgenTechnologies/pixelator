@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from pixelator.pna.utils import init_duckdb_conn
 from pixelator.pna.utils.duckdb_utils import (
     DuckdbPerThreadMemoryError,
     get_single_thread_duckdb_config,
@@ -110,3 +111,22 @@ def test_get_single_thread_duckdb_config_rejects_zero_threads() -> None:
     """
     with pytest.raises(ValueError, match="n_threads"):
         get_single_thread_duckdb_config(0)
+
+
+@pytest.mark.parametrize(
+    ("memory_limit_bytes", "expected_setting"),
+    [
+        (200 * 1024**2, "200.0 MiB"),
+        (512 * 1024**2, "512.0 MiB"),
+        (1024**3, "1.0 GiB"),
+        (2 * 10**9, "1.8 GiB"),
+    ],
+)
+def test_init_duckdb_conn_converts_memory_limit_bytes_to_mib(
+    memory_limit_bytes: int, expected_setting: str
+) -> None:
+    """Verify init_duckdb_conn converts byte memory limits using binary MiB (1024**2)."""
+    with init_duckdb_conn(memory_limit=memory_limit_bytes) as con:
+        row = con.execute("SELECT current_setting('memory_limit')").fetchone()
+    assert row is not None
+    assert row[0] == expected_setting
