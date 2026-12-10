@@ -10,14 +10,12 @@ from pathlib import Path
 
 import anndata
 import duckdb
-import pandas as pd
 import polars as pl
 
 from pixelator import __version__
 from pixelator.common.duckdb_utils import duckdb_escape_literal
 from pixelator.pna.anndata import pna_edgelist_to_anndata
 from pixelator.pna.config.panel import (
-    ORIGINAL_HASH_COUNTS_PREFIX,
     PNAAntibodyPanel,
     collapsed_hashing_marker_id,
 )
@@ -106,8 +104,8 @@ def write_sample_pxl(
     target: Path,
     sample_name: str,
     edgelist: Path,
-    input_adata: anndata.AnnData,
     components: pl.DataFrame,
+    original_hash_counts: pl.DataFrame,
     panel: PNAAntibodyPanel,
     hashing_antibody_mapping: HashedAntibodyMapping,
 ) -> None:
@@ -117,8 +115,8 @@ def write_sample_pxl(
         target: The pxl file to write.
         sample_name: The sample to write.
         edgelist: The parquet file with the edges of the sample.
-        input_adata: The AnnData of the input, with every component.
         components: The ``components`` table of the result.
+        original_hash_counts: The ``count_original_hashes`` table.
         panel: The panel of the input.
         hashing_antibody_mapping: Information about hashing antibodies.
     """
@@ -135,31 +133,12 @@ def write_sample_pxl(
         pxl_file_writer.write_adata(
             _build_sample_adata(
                 pxl_file_writer.get_connection(),
-                input_adata,
                 sample_components,
+                original_hash_counts,
                 panel,
                 hashing_antibody_mapping,
             )
         )
-
-
-def _original_hash_counts(
-    input_adata: anndata.AnnData, components: list[str], antibodies: set[str]
-) -> pd.DataFrame:
-    """Return the input counts of every hashing antibody for ``components``.
-
-    The columns are ``original_hash_counts_<antibody>``, one for each of
-    ``antibodies``. An antibody that is not in the input matrix counts 0.
-    """
-    present = [ab for ab in sorted(antibodies) if ab in input_adata.var_names]
-    counts = input_adata[components, present].to_df()
-    return pd.DataFrame(
-        {
-            f"{ORIGINAL_HASH_COUNTS_PREFIX}{ab}": counts[ab] if ab in present else 0
-            for ab in sorted(antibodies)
-        },
-        index=pd.Index(components, name="component"),
-    )
 
 
 def _markers_after_hash_collapse(
@@ -177,8 +156,8 @@ def _markers_after_hash_collapse(
 
 def _build_sample_adata(
     con: duckdb.DuckDBPyConnection,
-    input_adata: anndata.AnnData,
     sample_components: pl.DataFrame,
+    original_hash_counts: pl.DataFrame,
     panel: PNAAntibodyPanel,
     hashing_antibody_mapping: HashedAntibodyMapping,
 ) -> anndata.AnnData:
@@ -187,15 +166,16 @@ def _build_sample_adata(
     The AnnData is rebuilt from the edges left for the sample, so the counts and
     the metrics derived from the edges (``n_umi``, ``reads_in_component``, ...)
     reflect what remains after sample calling. Hashing antibodies are not in
-    ``var``: they are collapsed to their base name, and their counts before sample
-    calling are in ``obs``. The columns that the edges cannot give are added to
-    ``obs`` from other sources.
+    ``var``: they are collapsed to their base name. The columns that the edges
+    cannot give are added to ``obs`` from the tables passed in.
 
     Args:
         con: A connection whose ``edgelist`` holds the sample's edges after
             sample calling.
-        input_adata: The AnnData of the input, with every component.
         sample_components: The rows of the sample in the ``components`` table.
+            Adds the hash enrichment factor and the removal counts.
+        original_hash_counts: The ``count_original_hashes`` table. Adds the hash
+            counts from before sample calling.
         panel: Panel.
         hashing_antibody_mapping: Information about hashing antibodies, including a mapping from
             sample names to lists of hashed antibody names.
@@ -210,31 +190,14 @@ def _build_sample_adata(
         ),
     )
     components = adata.obs.index.to_list()
-
-    # What sample calling decided about each component.
-    called = sample_components.select(
-        "component", "hash_enrichment_factor", *REMOVAL_COLUMNS
-    )
-    # The hash counts as they were before sample calling.
-    original_hash_counts = _original_hash_counts(
-        input_adata, components, hashing_antibody_mapping.hashing_antibodies
-    )
-    # Columns of the input that the edges do not give. `sample` is a transient
-    # column added when reading a multi-file view and names the original input
-    # file(s), which are not this sample, so it is left out.
-    carried_columns = [
-        column
-        for column in input_adata.obs.columns
-        if column not in adata.obs.columns and column != "sample"
+    obs_columns = [
+        sample_components.select(
+            "component", "hash_enrichment_factor", *REMOVAL_COLUMNS
+        ),
+        original_hash_counts.filter(pl.col("component").is_in(components)),
     ]
-    carried = input_adata.obs.loc[components, carried_columns]
-
     adata.obs = adata.obs.join(
-        [
-            called.to_pandas().set_index("component"),
-            original_hash_counts,
-            carried,
-        ],
+        [frame.to_pandas().set_index("component") for frame in obs_columns],
         how="left",
     )
     return adata

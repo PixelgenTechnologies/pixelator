@@ -21,6 +21,7 @@ from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.components import (
     build_components,
     count_input_reads,
+    count_original_hashes,
 )
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.output import (
@@ -133,6 +134,9 @@ def sample_calling(
                 remove_incompatible,
             )
             components = build_components(con, calls, removal)
+            original_hash_counts = count_original_hashes(
+                con, calls, hashing_antibody_mapping.hashing_antibodies
+            )
             input_reads = count_input_reads(con)
             samples = [
                 sample
@@ -143,9 +147,6 @@ def sample_calling(
                 con, samples, hashing_antibody_mapping, work_dir
             )
 
-        input_adata = input_pxl.adata(
-            add_log1p_transform=False, add_clr_transform=False
-        )
         output_files = {}
         for sample in samples:
             logger.info("Writing sample calling output for sample: %s", sample)
@@ -154,8 +155,8 @@ def sample_calling(
                 output_files[sample],
                 sample,
                 edgelists[sample],
-                input_adata,
                 components,
+                original_hash_counts,
                 panel,
                 hashing_antibody_mapping,
             )
