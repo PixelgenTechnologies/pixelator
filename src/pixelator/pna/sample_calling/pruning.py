@@ -3,9 +3,9 @@
 Every step runs on a DuckDB connection with an ``edgelist`` view of the pool and
 the ``hash_map`` and ``calls`` tables left by ``call_samples``:
 
-1. ``remove_incompatible_edges`` drops every edge with an end whose hashing
-   antibody belongs to another sample than the component's called sample, and
-   writes the rest to a parquet file sorted by component.
+1. ``remove_incompatible_edges`` finds the UMIs whose hashing antibody belongs
+   to another sample than the component's called sample, and writes the edges
+   that touch none of them to a parquet file sorted by component.
 2. ``find_stranded_nodes`` runs pixelator-core connected components on the
    components that lost edges, in batches of whole components, and records the
    nodes outside the largest piece of each component.
@@ -52,29 +52,23 @@ def remove_incompatible_edges(
     than the called sample of its component, or to no sample. Every edge
     touching one is dropped. Undetermined components keep all their edges.
 
-    Leaves the table ``incompatible_umis(component, n_umis)`` on ``con``, with
-    the number of incompatible UMIs of each component that
-    has any.
+    Leaves the table ``incompatible_umis(component, umi)`` on ``con``, with the
+    incompatible UMIs of each component that has any.
     """
     con.execute(
         f"""
         CREATE OR REPLACE TEMP TABLE {_INCOMPATIBLE_TABLE} AS
-        WITH per_side AS (
-            SELECT e.component, COUNT(DISTINCT e.umi1) AS n
-            FROM edgelist e
-            JOIN {CALLS_TABLE} c USING (component)
-            JOIN {HASH_MAP_TABLE} h ON e.marker_1 = h.marker
-            WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
-            GROUP BY e.component
-            UNION ALL
-            SELECT e.component, COUNT(DISTINCT e.umi2) AS n
-            FROM edgelist e
-            JOIN {CALLS_TABLE} c USING (component)
-            JOIN {HASH_MAP_TABLE} h ON e.marker_2 = h.marker
-            WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
-            GROUP BY e.component
-        )
-        SELECT component, SUM(n)::BIGINT AS n_umis FROM per_side GROUP BY component
+        SELECT e.component, e.umi1 AS umi
+        FROM edgelist e
+        JOIN {CALLS_TABLE} c USING (component)
+        JOIN {HASH_MAP_TABLE} h ON e.marker_1 = h.marker
+        WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
+        UNION
+        SELECT e.component, e.umi2 AS umi
+        FROM edgelist e
+        JOIN {CALLS_TABLE} c USING (component)
+        JOIN {HASH_MAP_TABLE} h ON e.marker_2 = h.marker
+        WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
         """,
         {"undetermined": undetermined_sample_name},
     )
@@ -83,18 +77,17 @@ def remove_incompatible_edges(
         COPY (
             SELECT e.*
             FROM edgelist e
-            JOIN {CALLS_TABLE} c USING (component)
-            LEFT JOIN {HASH_MAP_TABLE} h1 ON e.marker_1 = h1.marker
-            LEFT JOIN {HASH_MAP_TABLE} h2 ON e.marker_2 = h2.marker
-            WHERE c.called_sample = $undetermined
-                OR (
-                    (h1.sample IS NULL OR h1.sample = c.called_sample)
-                    AND (h2.sample IS NULL OR h2.sample = c.called_sample)
+            WHERE NOT EXISTS (
+                    SELECT 1 FROM {_INCOMPATIBLE_TABLE} i
+                    WHERE i.component = e.component AND i.umi = e.umi1
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM {_INCOMPATIBLE_TABLE} i
+                    WHERE i.component = e.component AND i.umi = e.umi2
                 )
             ORDER BY e.component
         ) TO {_sql_path(filtered_path)} (FORMAT parquet)
-        """,
-        {"undetermined": undetermined_sample_name},
+        """
     )
 
 
@@ -206,7 +199,10 @@ def removal_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """
     return con.execute(
         f"""
-        WITH before AS (
+        WITH incompatible AS (
+            SELECT component, COUNT(*) AS n FROM {_INCOMPATIBLE_TABLE} GROUP BY component
+        ),
+        before AS (
             SELECT component, COUNT(DISTINCT umi1) + COUNT(DISTINCT umi2) AS n
             FROM edgelist
             WHERE component IN (SELECT component FROM {_INCOMPATIBLE_TABLE})
@@ -220,11 +216,11 @@ def removal_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
         )
         SELECT
             b.component,
-            i.n_umis AS removed_incompatible_hashes,
-            (b.n - COALESCE(a.n, 0) - i.n_umis)::BIGINT AS removed_stranded_nodes,
+            i.n AS removed_incompatible_hashes,
+            (b.n - COALESCE(a.n, 0) - i.n)::BIGINT AS removed_stranded_nodes,
             (b.n - COALESCE(a.n, 0))::BIGINT AS total_removed_in_sample_calling
         FROM before b
-        JOIN {_INCOMPATIBLE_TABLE} i USING (component)
+        JOIN incompatible i USING (component)
         LEFT JOIN after a USING (component)
         ORDER BY b.component
         """
