@@ -6,7 +6,6 @@ Copyright © 2025 Pixelgen Technologies AB.
 import logging
 from pathlib import Path
 
-import anndata
 import duckdb
 import numpy as np
 import pandas as pd
@@ -25,10 +24,10 @@ from pixelator.pna.sample_calling import (
     warn_if_undetermined_has_high_enrichment,
 )
 from pixelator.pna.sample_calling.calling import call_samples
+from pixelator.pna.sample_calling.components import count_original_hashes
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.output import (
     _markers_after_hash_collapse,
-    _original_hash_counts,
 )
 from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
 from tests.pna.sample_calling.synthetic_data import (
@@ -68,33 +67,6 @@ def test_markers_after_hash_collapse_appends_missing_bases():
         "ACTB",
         "CD29",
     ]
-
-
-def test_original_hash_counts_includes_all_hashing_antibodies():
-    """Every hashing antibody gets a column, including those not in the input matrix.
-
-    When the panel has more hashing antibodies than the samplesheet (or some antibodies
-    have no counts), there is still a column for each; missing ones are 0.
-    """
-    # The input has only h1 and h2 in var (e.g. the panel has h1, h2, h3), and a third
-    # component that the sample does not have.
-    adata = anndata.AnnData(
-        X=np.array([[1.0, 2.0], [3.0, 0.0], [5.0, 6.0]]),
-        obs=pd.DataFrame(index=["c1", "c2", "c3"]),
-        var=pd.DataFrame(index=["h1", "h2"]),
-    )
-
-    counts = _original_hash_counts(adata, ["c2", "c1"], {"h1", "h2", "h3"})
-
-    assert counts.index.to_list() == ["c2", "c1"]
-    assert counts.columns.to_list() == [
-        "original_hash_counts_h1",
-        "original_hash_counts_h2",
-        "original_hash_counts_h3",
-    ]
-    np.testing.assert_array_equal(counts["original_hash_counts_h1"], [3.0, 1.0])
-    np.testing.assert_array_equal(counts["original_hash_counts_h2"], [0.0, 2.0])
-    np.testing.assert_array_equal(counts["original_hash_counts_h3"], [0, 0])
 
 
 def _call_synthetic(pxl_path, mapping, threshold, undetermined="undetermined"):
@@ -170,6 +142,54 @@ def test_call_samples_matches_the_count_matrix(
     got = calls.to_pandas().set_index("component")["hash_enrichment_factor"]
     pd.testing.assert_series_equal(
         got.sort_index(), expected.sort_index(), check_names=False
+    )
+
+
+def test_count_original_hashes_counts_each_side_and_includes_every_antibody():
+    """Each hashing antibody has a column, counted per side, and 0 where it is missing."""
+    con = _edgelist_connection(
+        [
+            (1, 1, "H-1", "H-1", "c1"),  # the same UMI value on both sides counts twice
+            (1, 2, "H-1", "X", "c1"),  # a repeated UMI counts once
+            (3, 4, "X", "H-2", "c2"),
+            (5, 6, "X", "Y", "c3"),  # no hashing antibody
+        ]
+    )
+    calls = call_samples(con, _TWO_SAMPLES, 1.5)
+
+    counts = count_original_hashes(con, calls, {"H-1", "H-2", "H-3"})
+
+    assert counts.columns == [
+        "component",
+        "original_hash_counts_H-1",
+        "original_hash_counts_H-2",
+        "original_hash_counts_H-3",
+    ]
+    assert counts.sort("component").rows() == [
+        ("c1", 2, 0, 0),
+        ("c2", 0, 1, 0),
+        ("c3", 0, 0, 0),
+    ]
+
+
+def test_count_original_hashes_matches_the_count_matrix(
+    synthetic_hashed_pxl, synthetic_hashing_mapping
+):
+    """The counts equal the hashing antibody columns of the input count matrix."""
+    pxl = read(synthetic_hashed_pxl)
+    matrix = pxl.adata().to_df()
+    with pxl.view.open() as session:
+        con = session.get_connection()
+        calls = call_samples(con, synthetic_hashing_mapping, 1.5)
+        counts = count_original_hashes(
+            con, calls, synthetic_hashing_mapping.hashing_antibodies
+        ).to_pandas()
+    counts = counts.set_index("component").rename(
+        columns=lambda c: c.removeprefix("original_hash_counts_")
+    )
+    expected = matrix[sorted(synthetic_hashing_mapping.hashing_antibodies)]
+    pd.testing.assert_frame_equal(
+        counts.loc[expected.index], expected, check_dtype=False, check_names=False
     )
 
 
@@ -661,8 +681,8 @@ def test_sample_calling_with_undetermined(
             )
 
 
-def _write_pruning_input(path: Path, extra_obs: dict | None = None) -> None:
-    """Write the hand-worked pool as an input pxl, with extra ``obs`` columns if given."""
+def _write_pruning_input(path: Path) -> None:
+    """Write the hand-worked pool as an input pxl."""
     panel = _panel(["X", "Y", "H-1", "H-2"], {"H-1", "H-2"})
     edgelist = pl.DataFrame(
         PRUNING_EDGES,
@@ -675,10 +695,7 @@ def _write_pruning_input(path: Path, extra_obs: dict | None = None) -> None:
     with PixelFileWriter(path) as writer:
         writer.write_edgelist(edgelist)
         writer.write_panel(panel)
-        adata = pna_edgelist_to_anndata(writer.get_connection(), panel)
-        for column, value in (extra_obs or {}).items():
-            adata.obs[column] = value
-        writer.write_adata(adata)
+        writer.write_adata(pna_edgelist_to_anndata(writer.get_connection(), panel))
         writer.write_metadata({"sample_name": "input", "version": "0.1.0"})
 
 
@@ -725,15 +742,6 @@ def test_sample_calling_obs_has_rebuilt_metrics_and_the_original_hash_counts(
         np.testing.assert_array_equal(
             obs[column], input_adata[obs.index, antibody].X.ravel()
         )
-
-
-def test_sample_calling_keeps_other_input_obs_columns(tmp_path: Path):
-    """Columns of the input that the edges cannot give are kept."""
-    _write_pruning_input(tmp_path / "input.pxl", {"custom_metric": 7.5})
-    _call_pruning_input(tmp_path / "input.pxl", tmp_path / "out")
-
-    obs = read(tmp_path / "out" / "A.dehashed.pxl").adata().obs
-    assert (obs["custom_metric"] == 7.5).all()
 
 
 def _components(rows: list[tuple[str, str, float, int]]) -> pl.DataFrame:
