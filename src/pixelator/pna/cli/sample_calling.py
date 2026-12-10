@@ -158,7 +158,7 @@ def sample_calling_cli(
             enrichment_threshold=enrichment_threshold,
             undetermined_sample_name=undetermined_sample_name,
             memory_limit=memory,
-            write_undetermined=save_undetermined,
+            save_undetermined=save_undetermined,
         )
 
         called_samples = sorted(set(result.components["sample"].to_list()))
