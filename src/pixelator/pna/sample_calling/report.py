@@ -3,7 +3,15 @@
 Copyright © 2025 Pixelgen Technologies AB.
 """
 
+import logging
+
+import numpy as np
+import pandas as pd
+import polars as pl
+
 from pixelator.pna.report.models.base import SampleReport
+
+logger = logging.getLogger(__name__)
 
 
 class SampleCallingSampleReport(SampleReport):
@@ -25,3 +33,125 @@ class SampleCallingTotalReport(SampleReport):
     hash_enrichment_factors_per_sample: dict[str, list[float]]
     input_reads: int
     output_reads: int
+
+
+def create_sample_report(
+    components: pl.DataFrame, sample_name: str
+) -> SampleCallingSampleReport:
+    """Create the report of one sample from the ``components`` of a ``SampleCallingResult``.
+
+    Args:
+        components: One row per component left after sample calling.
+        sample_name: The sample to report on.
+
+    Returns:
+        The sample's report.
+    """
+    rows = components.filter(pl.col("sample") == sample_name)
+    return SampleCallingSampleReport(
+        sample_id=sample_name,
+        product_id="single-cell-pna",
+        number_of_components=rows.height,
+        number_of_incompatible_hashes_removed=int(
+            rows["removed_incompatible_hashes"].sum()
+        ),
+        input_reads=int(rows["input_reads"].sum()),
+        output_reads=int(rows["output_reads"].sum()),
+    )
+
+
+def create_null_sample_report(
+    sample_name: str, null_reason: str
+) -> SampleCallingSampleReport:
+    """Create the report of a sample that got a null pxl file.
+
+    Args:
+        sample_name: The sample the null file stands in for.
+        null_reason: Why the sample has no components.
+
+    Returns:
+        A failed report with no components and no reads.
+    """
+    return SampleCallingSampleReport(
+        sample_id=sample_name,
+        product_id="single-cell-pna",
+        number_of_components=0,
+        number_of_incompatible_hashes_removed=0,
+        input_reads=0,
+        output_reads=0,
+        status="failed",
+        null_reason=null_reason,
+    )
+
+
+def create_final_report(
+    components: pl.DataFrame,
+    input_reads: int,
+    undetermined_sample_name: str = "undetermined",
+) -> SampleCallingTotalReport:
+    """Create the final report for the sample calling.
+
+    Args:
+        components: One row per component left after sample calling, with
+            ``component``, ``sample``, ``hash_enrichment_factor`` and
+            ``output_reads``, undetermined components included.
+        input_reads: Total number of reads across all samples before sample calling.
+        undetermined_sample_name: Name to use for undetermined components. Defaults to
+            "undetermined".
+
+    Returns:
+        SampleCallingTotalReport: The final report for the sample calling.
+    """
+    n_components = components.height
+    if n_components == 0:
+        raise ValueError(
+            "The final dataset has no components. This is likely due to an error in the samplesheet."
+        )
+
+    is_undetermined = pl.col("sample") == undetermined_sample_name
+    n_undetermined_components = components.filter(is_undetermined).height
+    hash_enrichment_factors_per_sample = {
+        sample: factors
+        for sample, factors in components.sort("sample", "component")
+        .group_by("sample", maintain_order=True)
+        .agg("hash_enrichment_factor")
+        .rows()
+    }
+    return SampleCallingTotalReport(
+        sample_id="all",
+        product_id="single-cell-pna",
+        number_of_components=n_components,
+        percentage_of_components_successfully_called=1.0
+        - n_undetermined_components / n_components,
+        hash_enrichment_factors_per_sample=hash_enrichment_factors_per_sample,
+        input_reads=input_reads,
+        output_reads=int(components.filter(~is_undetermined)["output_reads"].sum()),
+    )
+
+
+def warn_if_undetermined_has_high_enrichment(
+    undetermined_enrichment_factors: pd.Series | np.ndarray,
+    enrichment_threshold: float,
+    undetermined_sample_name: str = "undetermined",
+) -> None:
+    """Warn if the undetermined sample has a high hash enrichment factor.
+
+    A high enrichment factor in undetermined components means they are clearly
+    dominated by one hash, suggesting the samplesheet may have wrong sample indices.
+
+    Args:
+        undetermined_enrichment_factors: Hash enrichment factors for undetermined components.
+        enrichment_threshold: Minimum hash enrichment factor required to assign a component to a
+            sample.
+        undetermined_sample_name: Name to use for undetermined components. Defaults to
+            "undetermined".
+    """
+    if (
+        np.sum(undetermined_enrichment_factors > enrichment_threshold)
+        / len(undetermined_enrichment_factors)
+        > 0.05
+    ):
+        logger.warning(
+            f"There are more than 5% of components in {undetermined_sample_name} that have a high hash enrichment factor. "
+            "This may indicate that the samplesheet has the wrong sample indices."
+        )

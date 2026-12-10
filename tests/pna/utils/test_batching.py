@@ -1,9 +1,9 @@
-"""Tests for how graph-collapse groups components into batches.
+"""Tests for how components are grouped into batches.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
-from pixelator.pna.graph_collapse.batches import plan_component_batches
+from pixelator.pna.utils.batching import plan_component_batches
 
 
 def test_batches_are_filled_to_the_edge_count_in_order():

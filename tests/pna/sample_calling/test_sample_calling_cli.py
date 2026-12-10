@@ -113,26 +113,44 @@ def test_runs_ok(synthetic_hashed_pxl, synthetic_samplesheet):
         assert total_components == N_CELLS
 
 
-def test_memory_limit_reaches_duckdb(
-    synthetic_hashed_pxl, synthetic_samplesheet, monkeypatch
+def test_memory_limit_reaches_every_duckdb_connection(
+    synthetic_hashed_pxl, synthetic_samplesheet, tmp_path, monkeypatch
 ):
-    """--memory is a soft DuckDB limit, applied to the connections that write the outputs."""
-    seen = []
+    """--memory caps every DuckDB connection of the step, not only the writers.
 
-    import pixelator.pna.sample_calling as sample_calling_module
+    The samplesheet has a sample without components, so its null pxl is written too.
+    """
+    import duckdb
 
-    original_close = sample_calling_module.PixelFileWriter.close
+    samplesheet = tmp_path / "samplesheet.csv"
+    samplesheet.write_text(synthetic_samplesheet.read_text() + f"{POOL_NAME},Empty,9\n")
+
+    import pixelator.pna.sample_calling.output as output_module
+
+    limits = []
+    original_connect = duckdb.connect
+
+    def recording_connect(*args, **kwargs):
+        con = original_connect(*args, **kwargs)
+        limits.append(
+            con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        )
+        return con
+
+    writer_limits = []
+    original_close = output_module.PixelFileWriter.close
 
     def recording_close(self):
         # Read the setting off the connection that wrote the output, before it closes.
-        seen.append(
+        writer_limits.append(
             self.get_connection()
             .execute("SELECT current_setting('memory_limit')")
             .fetchone()[0]
         )
         original_close(self)
 
-    monkeypatch.setattr(sample_calling_module.PixelFileWriter, "close", recording_close)
+    monkeypatch.setattr(duckdb, "connect", recording_connect)
+    monkeypatch.setattr(output_module.PixelFileWriter, "close", recording_close)
 
     runner = CliRunner()
     with tempfile.TemporaryDirectory() as d:
@@ -143,7 +161,7 @@ def test_memory_limit_reaches_duckdb(
                 "sample-calling",
                 str(synthetic_hashed_pxl),
                 "--samplesheet",
-                str(synthetic_samplesheet),
+                str(samplesheet),
                 "--remove-incompatible",
                 "--output",
                 d,
@@ -153,9 +171,51 @@ def test_memory_limit_reaches_duckdb(
         )
 
     assert cmd.exit_code == 0, cmd.output
-    # 2G is 2000000000 bytes, which init_duckdb_conn expresses as 2000 MiB.
-    # One output file is written per sample, plus one for undetermined.
-    assert seen == ["1.9 GiB"] * (len(SAMPLE_NAMES) + 1)
+    # 2G is 2000000000 bytes, which is expressed as 2000 MiB.
+    assert len(limits) > len(SAMPLE_NAMES)
+    assert set(limits) == {"1.9 GiB"}
+    # One output file per called sample; undetermined is not saved by default.
+    assert set(writer_limits) == {"1.9 GiB"}
+    assert len(writer_limits) >= len(SAMPLE_NAMES)
+
+
+def test_undetermined_is_reported_but_not_saved_by_default(
+    synthetic_hashed_pxl, synthetic_samplesheet, tmp_path
+):
+    """Without --save-undetermined there is no undetermined pxl, but it is still reported."""
+    out = tmp_path / "out"
+    cmd = CliRunner().invoke(
+        cli.main_cli,
+        [
+            "single-cell-pna",
+            "sample-calling",
+            str(synthetic_hashed_pxl),
+            "--samplesheet",
+            str(synthetic_samplesheet),
+            "--remove-incompatible",
+            "--enrichment-threshold",
+            str(ENRICHMENT_THRESHOLD),
+            "--output",
+            str(out),
+        ],
+    )
+    assert cmd.exit_code == 0, cmd.output
+
+    out_dir = out / "sample_calling"
+    undetermined = f"{POOL_NAME}_undetermined"
+    assert {get_sample_name(p) for p in out_dir.glob("*.dehashed.pxl")} == set(
+        SAMPLE_NAMES
+    )
+    report = json.loads((out_dir / f"{undetermined}.report.json").read_text())
+    assert report["number_of_components"] == N_UNDETERMINED
+    assert report["input_reads"] == report["output_reads"] > 0
+    total = json.loads(
+        (out_dir / f"{POOL_NAME}.sample_calling.report.json").read_text()
+    )
+    assert total["number_of_components"] == N_CELLS
+    assert len(total["hash_enrichment_factors_per_sample"][undetermined]) == (
+        N_UNDETERMINED
+    )
 
 
 def test_writes_null_pxl_for_sample_without_components(
