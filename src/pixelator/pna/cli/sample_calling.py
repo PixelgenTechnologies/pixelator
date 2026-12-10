@@ -24,6 +24,7 @@ from pixelator.pna.pixeldataset import NullPxlFileError
 from pixelator.pna.pixeldataset.io import PxlFile, write_null_pxl
 from pixelator.pna.sample_calling import (
     create_final_report,
+    create_null_sample_report,
     create_sample_report,
     sample_calling,
     warn_if_undetermined_has_high_enrichment,
@@ -159,35 +160,20 @@ def sample_calling_cli(
             undetermined_sample_name=undetermined_sample_name,
             memory_limit=memory,
             save_undetermined=save_undetermined,
+            pool_metadata=pool_metadata,
         )
 
-        called_samples = sorted(set(result.components["sample"].to_list()))
-        for sample_name in called_samples:
-            write_parameters_file(
-                ctx,
-                sample_calling_output / f"{sample_name}.meta.json",
-                command_path="pixelator single-cell-pna sample-calling",
-            )
-            create_sample_report(result.components, sample_name).write_json_file(
-                sample_calling_output / f"{sample_name}.report.json", indent=4
-            )
-
-        # Samples that got no components still need an output file downstream.
-        for sample_name in hashed_antibodies.keys():
-            if sample_name in result.output_files:
-                continue
-            null_reason = (
-                f"No components were called for sample '{sample_name}' "
-                f"in pool '{pool_name}'."
-            )
-            logger.warning("%s Writing a null pxl file.", null_reason)
-            _write_null_sample_outputs(
-                ctx,
-                sample_name=str(sample_name),
-                null_reason=null_reason,
-                sample_calling_output=sample_calling_output,
-                pool_metadata=pool_metadata,
-            )
+        # The undetermined sample is reported whether or not its file is saved.
+        for sample_name in sorted(
+            {*result.output_files, *result.components["sample"].to_list()}
+        ):
+            if sample_name in result.null_reasons:
+                report = create_null_sample_report(
+                    sample_name, result.null_reasons[sample_name]
+                )
+            else:
+                report = create_sample_report(result.components, sample_name)
+            _write_sample_outputs(ctx, sample_calling_output, sample_name, report)
 
         # Create a report with information from all samples (including undetermined)
         total_report = create_final_report(
@@ -234,12 +220,17 @@ def _pass_through_null_sample_calling(
     )["sample"].to_list()
 
     for sample_name in sample_names:
-        _write_null_sample_outputs(
+        write_null_pxl(
+            sample_calling_output / f"{sample_name}.dehashed.pxl",
+            sample_name=sample_name,
+            reason=null_reason,
+            source_metadata=pool_metadata,
+        )
+        _write_sample_outputs(
             ctx,
-            sample_name=str(sample_name),
-            null_reason=null_reason,
-            sample_calling_output=sample_calling_output,
-            pool_metadata=pool_metadata,
+            sample_calling_output,
+            sample_name,
+            create_null_sample_report(sample_name, null_reason),
         )
 
     total_report = SampleCallingTotalReport(
@@ -259,35 +250,17 @@ def _pass_through_null_sample_calling(
     )
 
 
-def _write_null_sample_outputs(
+def _write_sample_outputs(
     ctx,
-    *,
-    sample_name: str,
-    null_reason: str,
     sample_calling_output: Path,
-    pool_metadata: dict | None,
+    sample_name: str,
+    report: SampleCallingSampleReport,
 ) -> None:
-    """Write a null pxl, a parameters file and a failed report for one sample."""
-    write_null_pxl(
-        sample_calling_output / f"{sample_name}.dehashed.pxl",
-        sample_name=sample_name,
-        reason=null_reason,
-        source_metadata=pool_metadata,
-    )
+    """Write the parameters file and the report of one sample."""
     write_parameters_file(
         ctx,
         sample_calling_output / f"{sample_name}.meta.json",
         command_path="pixelator single-cell-pna sample-calling",
-    )
-    report = SampleCallingSampleReport(
-        sample_id=sample_name,
-        product_id="single-cell-pna",
-        number_of_components=0,
-        number_of_incompatible_hashes_removed=0,
-        input_reads=0,
-        output_reads=0,
-        status="failed",
-        null_reason=null_reason,
     )
     report.write_json_file(
         sample_calling_output / f"{sample_name}.report.json", indent=4

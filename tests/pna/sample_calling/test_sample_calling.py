@@ -681,11 +681,11 @@ def test_sample_calling_with_undetermined(
             )
 
 
-def _write_pruning_input(path: Path) -> None:
-    """Write the hand-worked pool as an input pxl."""
+def _write_pruning_input(path: Path, edges: list[tuple] = PRUNING_EDGES) -> None:
+    """Write a pool of (umi1, umi2, marker_1, marker_2, component) edges as an input pxl."""
     panel = _panel(["X", "Y", "H-1", "H-2"], {"H-1", "H-2"})
     edgelist = pl.DataFrame(
-        PRUNING_EDGES,
+        edges,
         schema=["umi1", "umi2", "marker_1", "marker_2", "component"],
         orient="row",
     ).with_columns(
@@ -742,6 +742,65 @@ def test_sample_calling_obs_has_rebuilt_metrics_and_the_original_hash_counts(
         np.testing.assert_array_equal(
             obs[column], input_adata[obs.index, antibody].X.ravel()
         )
+
+
+def test_sample_calling_writes_a_null_file_for_a_sample_without_components(
+    synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path
+):
+    """A sample of the samplesheet that no component was called as gets a null pxl."""
+    mapping = HashedAntibodyMapping(
+        {**dict(synthetic_hashing_mapping.items()), "Empty": []},
+        all_hashing_antibodies=sorted(synthetic_hashing_mapping.hashing_antibodies),
+    )
+    result = sample_calling(
+        input_pxl=read(synthetic_hashed_pxl),
+        hashing_antibody_mapping=mapping,
+        output_folder=tmp_path,
+        enrichment_threshold=ENRICHMENT_THRESHOLD,
+        save_undetermined=False,
+        pool_metadata={"panel_name": "kept"},
+    )
+
+    assert sorted(result.output_files) == sorted([*SAMPLE_NAMES, "Empty"])
+    assert result.null_reasons == {
+        "Empty": "No components were called for sample 'Empty'."
+    }
+    empty = PxlFile(result.output_files["Empty"])
+    assert empty.is_null_file()
+    assert empty.null_reason() == result.null_reasons["Empty"]
+    assert empty.metadata()["panel_name"] == "kept"
+    assert not any(
+        PxlFile(path).is_null_file()
+        for sample, path in result.output_files.items()
+        if sample != "Empty"
+    )
+
+
+def test_sample_calling_gives_another_reason_when_all_edges_are_removed(tmp_path):
+    """A sample whose called components lose every edge in pruning is null, with that reason."""
+    edges = [
+        (1, 101, "H-1", "X", "c1"),
+        (2, 101, "H-1", "X", "c1"),
+        # Called as B, but the only other end is an H-1 UMI, so every edge goes.
+        (50, 500, "H-2", "H-1", "c2"),
+        (51, 500, "H-2", "H-1", "c2"),
+    ]
+    _write_pruning_input(tmp_path / "input.pxl", edges)
+    out = tmp_path / "out"
+    out.mkdir()
+    result = sample_calling(
+        input_pxl=read(tmp_path / "input.pxl"),
+        hashing_antibody_mapping=PRUNING_MAPPING,
+        output_folder=out,
+        enrichment_threshold=1.5,
+    )
+
+    assert result.null_reasons == {
+        "B": "All edges of the components called for sample 'B' were removed."
+    }
+    assert PxlFile(result.output_files["B"]).is_null_file()
+    assert not PxlFile(result.output_files["A"]).is_null_file()
+    assert result.components["component"].to_list() == ["c1"]
 
 
 def _components(rows: list[tuple[str, str, float, int]]) -> pl.DataFrame:
