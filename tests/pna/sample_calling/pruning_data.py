@@ -6,7 +6,7 @@ Removing the incompatible ``H-2`` UMIs 7 and 10 also removes:
 - the piece {umi1 8, umi1 9, umi2 102}, only reached through UMI 7 (stranded),
 - umi2 104, whose only edge goes to UMI 10 (orphaned).
 
-That is 2 incompatible UMIs and 4 other removed UMIs, counted per side. The five
+That is 2 incompatible UMIs and 4 other removed UMIs. The five
 edges around umi2 101 remain. Component ``c2`` has no incompatible UMI and
 ``c3`` is undetermined, so both keep all their edges.
 
