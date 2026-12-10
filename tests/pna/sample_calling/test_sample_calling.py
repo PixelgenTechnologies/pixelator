@@ -791,6 +791,35 @@ def test_create_sample_report_sums_the_sample_components():
     assert report.output_reads == 30
 
 
+def test_sample_calling_caps_every_connection_with_its_memory_limit(
+    synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path, monkeypatch
+):
+    """``memory_limit`` caps the connections that read the input and those that write."""
+    input_pxl = read(synthetic_hashed_pxl)
+    limits = []
+    original_connect = duckdb.connect
+
+    def recording_connect(*args, **kwargs):
+        con = original_connect(*args, **kwargs)
+        limits.append(
+            con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        )
+        return con
+
+    monkeypatch.setattr(duckdb, "connect", recording_connect)
+    result = sample_calling(
+        input_pxl=input_pxl,
+        hashing_antibody_mapping=synthetic_hashing_mapping,
+        output_folder=tmp_path,
+        enrichment_threshold=ENRICHMENT_THRESHOLD,
+        memory_limit=2 * 10**9,
+    )
+
+    # One connection for the input and one for each output file.
+    assert len(limits) >= 1 + len(result.output_files)
+    assert set(limits) == {"1.9 GiB"}
+
+
 def test_sample_calling_skips_the_undetermined_file_but_keeps_its_components(
     synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path
 ):

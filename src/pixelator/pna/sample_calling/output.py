@@ -109,7 +109,6 @@ def write_sample_pxl(
     components: pl.DataFrame,
     panel: PNAAntibodyPanel,
     hashing_antibody_mapping: HashedAntibodyMapping,
-    memory_limit: int | None = None,
 ) -> None:
     """Write the pxl file of one sample.
 
@@ -121,8 +120,6 @@ def write_sample_pxl(
         components: The ``components`` table of the result.
         panel: The panel of the input.
         hashing_antibody_mapping: Information about hashing antibodies.
-        memory_limit: Soft memory limit in bytes for the DuckDB connection of
-            the writer.
     """
     sample_components = components.filter(pl.col("sample") == sample_name)
     old_adata = input_adata[sample_components["component"].to_list()].copy()
@@ -131,7 +128,7 @@ def write_sample_pxl(
         "version": __version__,
         "technology": "single-cell-pna",
     }
-    with PixelFileWriter(target, memory_limit=memory_limit) as pxl_file_writer:
+    with PixelFileWriter(target) as pxl_file_writer:
         pxl_file_writer.write_metadata(metadata)
         pxl_file_writer.write_panel(panel)
         pxl_file_writer.write_edgelist(edgelist)

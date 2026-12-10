@@ -10,7 +10,10 @@ from pathlib import Path
 
 import polars as pl
 
-from pixelator.common.duckdb_utils import resolve_duckdb_temp_dir
+from pixelator.common.duckdb_utils import (
+    duckdb_memory_limit,
+    resolve_duckdb_temp_dir,
+)
 from pixelator.common.utils import validate_output_name
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.pixeldataset import PNAPixelDataset
@@ -83,10 +86,9 @@ def sample_calling(
             and the nodes they leave outside the largest piece of a component. Defaults to True.
         undetermined_sample_name: Name to use for undetermined components. Defaults to
             "undetermined".
-        memory_limit: Soft memory limit in bytes for the DuckDB connection that
-            writes each output file. Wrap the call in
-            ``pixelator.common.duckdb_utils.duckdb_memory_limit`` to also cap the
-            connections that read the input.
+        memory_limit: Soft memory limit in bytes for every DuckDB connection the
+            function opens, those that read the input and those that write the
+            output files. No limit when ``None``.
         batch_edges: Number of edges a batch of components is filled to when
             searching for connected components.
         write_undetermined: Whether to write a file for undetermined components.
@@ -102,13 +104,16 @@ def sample_calling(
     for name in [*hashing_antibody_mapping.keys(), undetermined_sample_name]:
         validate_output_name(name)
 
-    panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
     # The pool's edges go through this directory, so it lives where DuckDB spills.
     spill_dir = resolve_duckdb_temp_dir()
     spill_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix="sample_calling_", dir=spill_dir
-    ) as work_dir_name:
+    with (
+        duckdb_memory_limit(memory_limit),
+        tempfile.TemporaryDirectory(
+            prefix="sample_calling_", dir=spill_dir
+        ) as work_dir_name,
+    ):
+        panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
         work_dir = Path(work_dir_name)
         # Everything is decided and every edgelist is written with the input
         # session, and the session is closed before any output file is opened.
@@ -153,7 +158,6 @@ def sample_calling(
                 components,
                 panel,
                 hashing_antibody_mapping,
-                memory_limit,
             )
 
     return SampleCallingResult(output_files, components, input_reads)
