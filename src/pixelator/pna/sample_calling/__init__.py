@@ -64,7 +64,7 @@ def sample_calling(
     undetermined_sample_name: str = "undetermined",
     memory_limit: int | None = None,
     batch_edges: int = DEFAULT_BATCH_EDGES,
-    write_undetermined: bool = True,
+    save_undetermined: bool = True,
 ) -> SampleCallingResult:
     """Split components of a pixel dataset by their sample.
 
@@ -72,7 +72,7 @@ def sample_calling(
     separate pxl files for each sample. Samples are called with
     ``call_samples``. With ``remove_incompatible``, hashing UMIs of another
     sample and the pieces of a component they leave disconnected are removed
-    (see ``pruning``). With ``write_undetermined``, a file is also written for
+    (see ``pruning``). With ``save_undetermined``, a file is also written for
     undetermined components (under the name "{undetermined_sample_name}.dehashed.pxl").
 
     Args:
@@ -92,7 +92,7 @@ def sample_calling(
             output files. No limit when ``None``.
         batch_edges: Number of edges a batch of components is filled to when
             searching for connected components.
-        write_undetermined: Whether to write a file for undetermined components.
+        save_undetermined: Whether to save a file for undetermined components.
             They are part of the result either way.
 
     Returns:
@@ -141,7 +141,7 @@ def sample_calling(
             samples = [
                 sample
                 for sample in components["sample"].unique(maintain_order=True)
-                if write_undetermined or sample != undetermined_sample_name
+                if save_undetermined or sample != undetermined_sample_name
             ]
             edgelists = write_sample_edgelists(
                 con, samples, hashing_antibody_mapping, work_dir

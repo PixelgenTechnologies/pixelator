@@ -869,14 +869,14 @@ def test_sample_calling_caps_every_connection_with_its_memory_limit(
 def test_sample_calling_skips_the_undetermined_file_but_keeps_its_components(
     synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path
 ):
-    """Without ``write_undetermined`` no file is written, but the result still has them."""
+    """Without ``save_undetermined`` no file is written, but the result still has them."""
     result = sample_calling(
         input_pxl=read(synthetic_hashed_pxl),
         hashing_antibody_mapping=synthetic_hashing_mapping,
         output_folder=tmp_path,
         remove_incompatible=True,
         enrichment_threshold=ENRICHMENT_THRESHOLD,
-        write_undetermined=False,
+        save_undetermined=False,
     )
 
     assert sorted(result.output_files) == sorted(SAMPLE_NAMES)
