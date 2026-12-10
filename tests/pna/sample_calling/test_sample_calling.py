@@ -27,8 +27,8 @@ from pixelator.pna.sample_calling import (
 from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.output import (
-    _add_original_hash_counts_to_obs,
     _markers_after_hash_collapse,
+    _original_hash_counts,
 )
 from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
 from tests.pna.sample_calling.synthetic_data import (
@@ -70,31 +70,31 @@ def test_markers_after_hash_collapse_appends_missing_bases():
     ]
 
 
-def test_add_original_hash_counts_includes_all_panel_antibodies():
-    """All panel hashing antibodies get original_hash_counts_* in obs, including those not in adata.
+def test_original_hash_counts_includes_all_hashing_antibodies():
+    """Every hashing antibody gets a column, including those not in the input matrix.
 
     When the panel has more hashing antibodies than the samplesheet (or some antibodies
-    have no counts), obs should still have a column for each; missing ones are 0.
+    have no counts), there is still a column for each; missing ones are 0.
     """
-
-    # adata has only h1, h2 in var (e.g. panel has h1, h2, h3)
+    # The input has only h1 and h2 in var (e.g. the panel has h1, h2, h3), and a third
+    # component that the sample does not have.
     adata = anndata.AnnData(
-        X=np.array([[1.0, 2.0], [3.0, 0.0]]),
-        obs=dict(component=["c1", "c2"]),
-        var=dict(gene_name=["h1", "h2"]),
+        X=np.array([[1.0, 2.0], [3.0, 0.0], [5.0, 6.0]]),
+        obs=pd.DataFrame(index=["c1", "c2", "c3"]),
+        var=pd.DataFrame(index=["h1", "h2"]),
     )
-    adata.var.index = ["h1", "h2"]
-    adata.obs.set_index("component", inplace=True)
-    antibodies_for_obs = ["h1", "h2", "h3"]
 
-    _add_original_hash_counts_to_obs(adata, antibodies_for_obs)
+    counts = _original_hash_counts(adata, ["c2", "c1"], {"h1", "h2", "h3"})
 
-    assert "original_hash_counts_h1" in adata.obs.columns
-    assert "original_hash_counts_h2" in adata.obs.columns
-    assert "original_hash_counts_h3" in adata.obs.columns
-    np.testing.assert_array_equal(adata.obs["original_hash_counts_h1"], [1.0, 3.0])
-    np.testing.assert_array_equal(adata.obs["original_hash_counts_h2"], [2.0, 0.0])
-    np.testing.assert_array_equal(adata.obs["original_hash_counts_h3"], [0.0, 0.0])
+    assert counts.index.to_list() == ["c2", "c1"]
+    assert counts.columns.to_list() == [
+        "original_hash_counts_h1",
+        "original_hash_counts_h2",
+        "original_hash_counts_h3",
+    ]
+    np.testing.assert_array_equal(counts["original_hash_counts_h1"], [3.0, 1.0])
+    np.testing.assert_array_equal(counts["original_hash_counts_h2"], [0.0, 2.0])
+    np.testing.assert_array_equal(counts["original_hash_counts_h3"], [0, 0])
 
 
 def _call_synthetic(pxl_path, mapping, threshold, undetermined="undetermined"):
@@ -661,8 +661,8 @@ def test_sample_calling_with_undetermined(
             )
 
 
-def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
-    """Removed incompatible, stranded and orphaned UMIs end up in obs, counted per side."""
+def _write_pruning_input(path: Path, extra_obs: dict | None = None) -> None:
+    """Write the hand-worked pool as an input pxl, with extra ``obs`` columns if given."""
     panel = _panel(["X", "Y", "H-1", "H-2"], {"H-1", "H-2"})
     edgelist = pl.DataFrame(
         PRUNING_EDGES,
@@ -672,17 +672,20 @@ def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
         pl.col("umi1", "umi2").cast(pl.UInt64),
         read_count=pl.lit(1, dtype=pl.UInt32),
     )
-    target = tmp_path / "input.pxl"
-    with PixelFileWriter(target) as writer:
+    with PixelFileWriter(path) as writer:
         writer.write_edgelist(edgelist)
         writer.write_panel(panel)
-        writer.write_adata(pna_edgelist_to_anndata(writer.get_connection(), panel))
+        adata = pna_edgelist_to_anndata(writer.get_connection(), panel)
+        for column, value in (extra_obs or {}).items():
+            adata.obs[column] = value
+        writer.write_adata(adata)
         writer.write_metadata({"sample_name": "input", "version": "0.1.0"})
 
-    out_dir = tmp_path / "out"
+
+def _call_pruning_input(input_path: Path, out_dir: Path) -> None:
     out_dir.mkdir()
     sample_calling(
-        input_pxl=read(target),
+        input_pxl=read(input_path),
         hashing_antibody_mapping=PRUNING_MAPPING,
         output_folder=out_dir,
         remove_incompatible=True,
@@ -690,12 +693,47 @@ def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
         batch_edges=1,
     )
 
-    obs = read(out_dir / "A.dehashed.pxl").adata().obs
+
+def test_sample_calling_reports_removed_nodes_in_obs(tmp_path: Path):
+    """Removed incompatible, stranded and orphaned UMIs end up in obs, counted per side."""
+    _write_pruning_input(tmp_path / "input.pxl")
+    _call_pruning_input(tmp_path / "input.pxl", tmp_path / "out")
+
+    obs = read(tmp_path / "out" / "A.dehashed.pxl").adata().obs
     assert obs.loc["c1", "removed_incompatible_hashes"] == 2
     assert obs.loc["c1", "removed_stranded_nodes"] == 4
     assert obs.loc["c1", "total_removed_in_sample_calling"] == 6
     assert obs.loc["c2", "total_removed_in_sample_calling"] == 0
     assert obs.loc["c1", "n_edges"] == 5
+
+
+def test_sample_calling_obs_has_rebuilt_metrics_and_the_original_hash_counts(
+    tmp_path: Path,
+):
+    """The edge metrics are rebuilt after pruning, while the hash counts are the input's."""
+    _write_pruning_input(tmp_path / "input.pxl")
+    input_obs = read(tmp_path / "input.pxl").adata().obs
+    _call_pruning_input(tmp_path / "input.pxl", tmp_path / "out")
+
+    obs = read(tmp_path / "out" / "A.dehashed.pxl").adata().obs
+    assert obs.loc["c1", "n_edges"] < input_obs.loc["c1", "n_edges"]
+    hash_counts = [c for c in obs.columns if c.startswith("original_hash_counts_")]
+    assert hash_counts == ["original_hash_counts_H-1", "original_hash_counts_H-2"]
+    input_adata = read(tmp_path / "input.pxl").adata()
+    for column in hash_counts:
+        antibody = column.removeprefix("original_hash_counts_")
+        np.testing.assert_array_equal(
+            obs[column], input_adata[obs.index, antibody].X.ravel()
+        )
+
+
+def test_sample_calling_keeps_other_input_obs_columns(tmp_path: Path):
+    """Columns of the input that the edges cannot give are kept."""
+    _write_pruning_input(tmp_path / "input.pxl", {"custom_metric": 7.5})
+    _call_pruning_input(tmp_path / "input.pxl", tmp_path / "out")
+
+    obs = read(tmp_path / "out" / "A.dehashed.pxl").adata().obs
+    assert (obs["custom_metric"] == 7.5).all()
 
 
 def _components(rows: list[tuple[str, str, float, int]]) -> pl.DataFrame:
