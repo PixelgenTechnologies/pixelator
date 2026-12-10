@@ -17,6 +17,7 @@ from pixelator.common.duckdb_utils import (
 from pixelator.common.utils import validate_output_name
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.pixeldataset import PNAPixelDataset
+from pixelator.pna.pixeldataset.io import write_null_pxl
 from pixelator.pna.sample_calling.calling import call_samples
 from pixelator.pna.sample_calling.components import (
     build_components,
@@ -31,6 +32,7 @@ from pixelator.pna.sample_calling.output import (
 from pixelator.pna.sample_calling.pruning import prune_components
 from pixelator.pna.sample_calling.report import (
     create_final_report,
+    create_null_sample_report,
     create_sample_report,
     warn_if_undetermined_has_high_enrichment,
 )
@@ -44,15 +46,18 @@ class SampleCallingResult:
     """The output of ``sample_calling``.
 
     Attributes:
-        output_files: The pxl file written for each sample.
+        output_files: The pxl file written for each sample. A sample of the
+            samplesheet that has no components gets a null pxl file.
         components: One row per component left after sample calling, written
             or not (see ``build_components``).
         input_reads: The reads of all components of the input.
+        null_reasons: Why each sample with a null pxl file has no components.
     """
 
     output_files: dict[str, Path]
     components: pl.DataFrame
     input_reads: int
+    null_reasons: dict[str, str]
 
 
 def sample_calling(
@@ -65,6 +70,7 @@ def sample_calling(
     memory_limit: int | None = None,
     batch_edges: int = DEFAULT_BATCH_EDGES,
     save_undetermined: bool = True,
+    pool_metadata: dict | None = None,
 ) -> SampleCallingResult:
     """Split components of a pixel dataset by their sample.
 
@@ -94,9 +100,12 @@ def sample_calling(
             searching for connected components.
         save_undetermined: Whether to save a file for undetermined components.
             They are part of the result either way.
+        pool_metadata: The metadata of the input pxl file, which is copied onto the
+            null pxl file of a sample that has no components.
 
     Returns:
-        The files written and the components left after sample calling.
+        The files written and the components left after sample calling. Every
+        sample of the samplesheet has a file, null or not.
 
     Raises:
         ValueError: If a sample name or ``undetermined_sample_name`` is not a
@@ -161,13 +170,32 @@ def sample_calling(
                 hashing_antibody_mapping,
             )
 
-    return SampleCallingResult(output_files, components, input_reads)
+        null_reasons = {}
+        for sample in hashing_antibody_mapping.keys():
+            if sample in output_files:
+                continue
+            null_reasons[sample] = (
+                f"All edges of the components called for sample '{sample}' were removed."
+                if sample in calls["called_sample"]
+                else f"No components were called for sample '{sample}'."
+            )
+            logger.warning("%s Writing a null pxl file.", null_reasons[sample])
+            output_files[sample] = output_folder / f"{sample}.dehashed.pxl"
+            write_null_pxl(
+                output_files[sample],
+                sample_name=sample,
+                reason=null_reasons[sample],
+                source_metadata=pool_metadata,
+            )
+
+    return SampleCallingResult(output_files, components, input_reads, null_reasons)
 
 
 __all__ = [
     "SampleCallingResult",
     "sample_calling",
     "create_sample_report",
+    "create_null_sample_report",
     "create_final_report",
     "warn_if_undetermined_has_high_enrichment",
 ]

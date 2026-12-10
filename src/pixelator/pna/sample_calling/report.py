@@ -60,6 +60,30 @@ def create_sample_report(
     )
 
 
+def create_null_sample_report(
+    sample_name: str, null_reason: str
+) -> SampleCallingSampleReport:
+    """Create the report of a sample that got a null pxl file.
+
+    Args:
+        sample_name: The sample the null file stands in for.
+        null_reason: Why the sample has no components.
+
+    Returns:
+        A failed report with no components and no reads.
+    """
+    return SampleCallingSampleReport(
+        sample_id=sample_name,
+        product_id="single-cell-pna",
+        number_of_components=0,
+        number_of_incompatible_hashes_removed=0,
+        input_reads=0,
+        output_reads=0,
+        status="failed",
+        null_reason=null_reason,
+    )
+
+
 def create_final_report(
     components: pl.DataFrame,
     input_reads: int,
