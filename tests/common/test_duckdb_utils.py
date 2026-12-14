@@ -62,3 +62,38 @@ def test_duckdb_escape_literal_escapes_quotes_and_rejects_nul(tmp_path):
     assert duckdb_escape_literal("a'b''c") == "a''b''''c"
     with pytest.raises(ValueError, match="contains NUL"):
         duckdb_escape_literal("bad\x00path")
+
+
+def test_connect_duckdb_external_access_false_blocks_external_files(tmp_path):
+    """external_access=False blocks reading files outside the database and spill dir."""
+    spill = tmp_path / "spill"
+    spill.mkdir()
+    secret = tmp_path / "secret.txt"
+    secret.write_text("LOCAL-FILE-SENTINEL")
+    db_path = tmp_path / "data.pxl"
+    other_db = tmp_path / "other.pxl"
+
+    with duckdb.connect(str(db_path)) as con:
+        con.execute(
+            "CREATE TABLE items (value VARCHAR); INSERT INTO items VALUES ('ok');"
+        )
+    with duckdb.connect(str(other_db)) as con:
+        con.execute("CREATE TABLE items (value VARCHAR);")
+
+    with connect_duckdb(
+        db_path, read_only=True, temp_dir=spill, external_access=False
+    ) as con:
+        assert con.execute("SELECT value FROM items").fetchall() == [("ok",)]
+
+        with pytest.raises(duckdb.PermissionException):
+            con.execute(
+                f"SELECT content FROM read_text('{duckdb_escape_literal(secret)}')"
+            ).fetchall()
+
+        with pytest.raises(duckdb.PermissionException):
+            con.execute(
+                f"ATTACH '{duckdb_escape_literal(other_db)}' AS other (READ_ONLY)"
+            )
+
+        with pytest.raises(duckdb.InvalidInputException):
+            con.execute("SET enable_external_access = true;")

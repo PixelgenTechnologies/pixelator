@@ -16,7 +16,7 @@ from pixelator.pna.config.panel import (
     PNAAntibodyPanel,
     align_panels,
 )
-from pixelator.pna.pixeldataset.io.pxl_file import PxlFile
+from pixelator.pna.pixeldataset.io.pxl_file import PxlFile, UnsafePxlFileError
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,8 @@ def align_view_panels(
     for sample_name, pxl_file in pxl_files.items():
         try:
             panel = pxl_file.read_panel()
+        except UnsafePxlFileError:
+            raise
         except (duckdb.Error, ValueError, KeyError, AssertionError) as err:
             # Aligning is best effort, and must not stop the view from opening.
             # These are the ways a stored panel can be unreadable: a damaged
