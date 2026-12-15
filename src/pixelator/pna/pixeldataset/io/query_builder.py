@@ -10,6 +10,7 @@ from typing import Mapping, Sized
 
 from pixelator.common.duckdb_utils import qualified_name, quote_identifier
 from pixelator.pna.analysis.analytical_proximity_query_helper import (
+    directed_pair_counts_query,
     jcs_with_analytical_stats,
 )
 
@@ -274,21 +275,66 @@ class QueryBuilder:
         components: list[str] | None,
         markers: list[str] | None,
         calculate_from_edgelist: bool = False,
+        passing_markers_table: str | None = None,
+        add_log2_ratio: bool = False,
     ) -> Query:
         """Build a proximity data query."""
+        params: dict[str, object]
         if calculate_from_edgelist:
             sql, params = jcs_with_analytical_stats(
                 components=components,
                 markers=markers,
+                passing_markers_table=passing_markers_table,
+                add_log2_ratio=add_log2_ratio,
             )
         else:
-            sql = f"""SELECT * FROM proximity
-                        WHERE  {self._optimized_component_where_condition(components)} AND
-                                {"(marker_1 IN $markers AND marker_2 IN $markers)" if markers else "TRUE"};
-                    """
-            params = self._normalize_components_param(components)
-            if markers is not None:
+            if components is not None and len(components) == 0:
+                comp_where = "FALSE"
+                params = {}
+            else:
+                comp_where = self._optimized_component_where_condition(components)
+                params = self._normalize_components_param(components)
+
+            if markers is None:
+                marker_where = "TRUE"
+            elif not markers:
+                marker_where = "FALSE"
+            else:
+                marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
                 params["markers"] = markers
+
+            if passing_markers_table is not None:
+                quoted_passing = quote_identifier(passing_markers_table)
+                qualified_comp_where = (
+                    f"p.{comp_where}"
+                    if comp_where not in {"TRUE", "FALSE"}
+                    else comp_where
+                )
+                qualified_marker_where = (
+                    "(p.marker_1 IN $markers AND p.marker_2 IN $markers)"
+                    if markers
+                    else marker_where
+                )
+                sql = f"""SELECT p.* FROM proximity p
+                        SEMI JOIN {quoted_passing} pm1
+                            ON p.component = pm1.component AND p.marker_1 = pm1.marker
+                        SEMI JOIN {quoted_passing} pm2
+                            ON p.component = pm2.component AND p.marker_2 = pm2.marker
+                        WHERE {qualified_comp_where} AND {qualified_marker_where};
+                    """
+            else:
+                sql = f"""SELECT * FROM proximity
+                        WHERE  {comp_where} AND
+                                {marker_where};
+                    """
+        return Query(sql=sql, params=params)
+
+    def proximity_directed_pairs_query(
+        self,
+        components: list[str] | None,
+    ) -> Query:
+        """Build a single-scan query for sparse directed pair counts from `edgelist`."""
+        sql, params = directed_pair_counts_query(components=components)
         return Query(sql=sql, params=params)
 
     def proximity_len_query(
@@ -296,42 +342,102 @@ class QueryBuilder:
         components: list[str] | None,
         markers: list[str] | None,
         calculate_from_edgelist: bool = False,
+        passing_markers_table: str | None = None,
     ) -> Query:
         """Build a proximity count query."""
         if calculate_from_edgelist:
-            return self._calculate_proximity_length_from_edgelist(components, markers)
+            return self._calculate_proximity_length_from_edgelist(
+                components,
+                markers,
+                passing_markers_table=passing_markers_table,
+            )
 
+        if components is not None and len(components) == 0:
+            comp_where = "FALSE"
+            params: dict[str, object] = {}
         else:
+            comp_where = self._optimized_component_where_condition(components)
             params = self._normalize_components_param(components)
-            if markers is not None:
-                params["markers"] = markers
+
+        if markers is None:
+            marker_where = "TRUE"
+        elif not markers:
+            marker_where = "FALSE"
+        else:
+            marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
+            params["markers"] = markers
+
+        if passing_markers_table is not None:
+            quoted_passing = quote_identifier(passing_markers_table)
+            qualified_comp_where = (
+                f"p.{comp_where}" if comp_where not in {"TRUE", "FALSE"} else comp_where
+            )
+            qualified_marker_where = (
+                "(p.marker_1 IN $markers AND p.marker_2 IN $markers)"
+                if markers
+                else marker_where
+            )
             return Query(
-                sql=f"""SELECT COUNT(*) FROM proximity
-                            WHERE {self._optimized_component_where_condition(components)} AND
-                                {"(marker_1 IN $markers AND marker_2 IN $markers)" if markers else "TRUE"};
-                        """,
+                sql=f"""SELECT COUNT(*) FROM proximity p
+                            SEMI JOIN {quoted_passing} pm1
+                                ON p.component = pm1.component AND p.marker_1 = pm1.marker
+                            SEMI JOIN {quoted_passing} pm2
+                                ON p.component = pm2.component AND p.marker_2 = pm2.marker
+                            WHERE {qualified_comp_where} AND {qualified_marker_where};
+                    """,
                 params=params,
             )
 
+        return Query(
+            sql=f"""SELECT COUNT(*) FROM proximity
+                        WHERE {comp_where} AND
+                            {marker_where};
+                    """,
+            params=params,
+        )
+
     def _calculate_proximity_length_from_edgelist(
-        self, components: list[str] | None, markers: list[str] | None
+        self,
+        components: list[str] | None,
+        markers: list[str] | None,
+        passing_markers_table: str | None = None,
     ) -> Query:
-        params = self._normalize_components_param(components)
-        if markers is not None:
+        if components is not None and len(components) == 0:
+            comp_where = "FALSE"
+            params: dict[str, object] = {}
+        else:
+            comp_where = self._optimized_component_where_condition(components)
+            params = self._normalize_components_param(components)
+
+        if markers is None:
+            marker_where = "TRUE"
+        elif not markers:
+            marker_where = "FALSE"
+        else:
+            marker_where = "(m.marker IN $markers)"
             params["markers"] = markers
 
-        query = f"""
-        SELECT CAST(SUM(marker_count * (marker_count+1) / 2) AS INTEGER) AS count
-        FROM (
-            SELECT component, COUNT(DISTINCT marker) AS marker_count
-            FROM (
-                SELECT component, marker_1 AS marker FROM edgelist
-                UNION
-                SELECT component, marker_2 AS marker FROM edgelist
+        if passing_markers_table is not None:
+            quoted_passing = quote_identifier(passing_markers_table)
+            passing_join = (
+                f"SEMI JOIN {quoted_passing} pm "
+                "ON m.component = pm.component AND m.marker = pm.marker"
             )
-            WHERE {self._optimized_component_where_condition(components)} AND
-                    {"(marker IN $markers)" if markers else "TRUE"}
-            GROUP BY component
+        else:
+            passing_join = ""
+
+        query = f"""
+        SELECT COALESCE(CAST(SUM(marker_count * (marker_count + 1) / 2) AS BIGINT), 0) AS count
+        FROM (
+            SELECT m.component, COUNT(DISTINCT m.marker) AS marker_count
+            FROM (
+                SELECT component, marker_1 AS marker FROM edgelist WHERE {comp_where}
+                UNION
+                SELECT component, marker_2 AS marker FROM edgelist WHERE {comp_where}
+            ) m
+            {passing_join}
+            WHERE {marker_where}
+            GROUP BY m.component
         )
         """
         return Query(sql=query, params=params)

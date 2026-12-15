@@ -255,6 +255,8 @@ class PNAPixelDataset:
         add_marker_counts: bool = True,
         add_logratio: bool = True,
         calculate_from_edgelist: bool = False,
+        min_marker_count: int | None = None,
+        background_threshold_pct: float | None = None,
     ) -> Proximity:
         """Return the Proximity instance for the dataset.
 
@@ -264,6 +266,12 @@ class PNAPixelDataset:
             add_marker_counts: If True, add the marker counts to the proximity data.
             add_logratio: If True, add the logratio to the proximity data.
             calculate_from_edgelist: Calculate from edgelist.
+            min_marker_count: Optional minimum per-cell marker UMI count pushed
+                down before the marker-pair self-join (keeping total edge counts
+                exact).
+            background_threshold_pct: Optional minimum per-cell marker UMI
+                fraction in ``[0, 1]`` pushed down before the marker-pair
+                self-join (keeping total edge counts exact).
 
         Returns:
             The Proximity instance for the dataset.
@@ -276,6 +284,8 @@ class PNAPixelDataset:
             add_marker_counts=add_marker_counts,
             add_log2_ratio=add_logratio,
             calculate_from_edgelist=calculate_from_edgelist,
+            min_marker_count=min_marker_count,
+            background_threshold_pct=background_threshold_pct,
         )
 
     def precomputed_layouts(

@@ -90,7 +90,7 @@ from pixelator.pna.pixeldataset.edgelist import Edgelist
 from pixelator.pna.pixeldataset.io import NullPxlFileError, PxlFile, reject_null_pxl
 from pixelator.pna.pixeldataset.layouts import Layouts
 from pixelator.pna.pixeldataset.precomputed_layouts import PreComputedLayouts
-from pixelator.pna.pixeldataset.proximity import Proximity
+from pixelator.pna.pixeldataset.proximity import Proximity, ProximityTensor
 from pixelator.pna.pixeldataset.saver import PixelDatasetSaver
 from pixelator.pna.pixeldataset.types import Component
 
@@ -141,4 +141,5 @@ __all__ = [
     "PNAPixelDataset",
     "PreComputedLayouts",
     "Proximity",
+    "ProximityTensor",
 ]
