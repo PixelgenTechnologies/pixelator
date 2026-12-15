@@ -36,6 +36,23 @@ def test_annotate_cells():
     assert (annotated_adata.obs["celltype_l1_score"] <= 1).all()
 
 
+def test_annotate_cells_preserves_all_features_and_counts():
+    adata = sc.read_h5ad(DATA_ROOT / "pbmc_test_celltype_annotations.h5ad")
+    extra_var = pd.DataFrame(index=["NON_SHARED_MARKER"])
+    extra_X = np.zeros((adata.n_obs, 1), dtype=adata.X.dtype)
+    adata_with_extra = AnnData(
+        X=np.hstack([adata.X, extra_X]),
+        obs=adata.obs.copy(),
+        var=pd.concat([adata.var, extra_var]),
+    )
+
+    annotated = annotate_cells(
+        adata_with_extra, reference_groups=["celltype_l1"], method="nnls"
+    )
+    assert list(annotated.var_names) == list(adata_with_extra.var_names)
+    assert np.array_equal(annotated.X, adata_with_extra.X)
+
+
 def test_annotate_cells_nmf_alias_and_threshold():
     adata = sc.read_h5ad(DATA_ROOT / "pbmc_test_celltype_annotations.h5ad")
     res_nnls = annotate_cells(adata, method="nnls", reference_groups=["celltype_l1"])
