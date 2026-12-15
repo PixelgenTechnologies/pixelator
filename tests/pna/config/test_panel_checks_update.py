@@ -12,6 +12,7 @@ from tests.pna.config.panel_checks_helpers import MARKERS, update_checks, write_
 
 # Same sequences as MARKERS, so the file differs without a sequence change.
 _RENAMED_MARKERS = {"A2": MARKERS["A"], "B": MARKERS["B"]}
+_PRERELEASE_STEM = "my-product-prerelease"
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -91,6 +92,52 @@ def test_minor_bump_in_place_fails(repo):
     errors = _update(repo, version="1.1.0")
 
     assert any("only the patch version can change" in error for error in errors)
+
+
+@pytest.fixture
+def prerelease_repo(repo):
+    """The ``repo`` fixture with a prerelease panel added to ``main``."""
+    _git(repo, "checkout", "main")
+    write_panel(repo / "panels", _PRERELEASE_STEM, "1.1.0")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "prerelease")
+    _git(repo, "checkout", "-B", "feature")
+    return repo
+
+
+@pytest.mark.parametrize("version", ["1.2.0", "2.0.0"])
+@pytest.mark.parametrize("markers", [MARKERS, {"A": MARKERS["A"]}])
+def test_prerelease_major_or_minor_bump_passes(prerelease_repo, version, markers):
+    errors = _update(
+        prerelease_repo, stem=_PRERELEASE_STEM, version=version, markers=markers
+    )
+
+    assert errors == []
+
+
+def test_prerelease_patch_bump_with_changed_sequences_fails(prerelease_repo):
+    errors = _update(
+        prerelease_repo,
+        stem=_PRERELEASE_STEM,
+        version="1.1.1",
+        markers={"A": MARKERS["A"]},
+    )
+
+    assert len(errors) == 1
+    assert "removed (CCCC, CCCC)" in errors[0]
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.0.9"])
+def test_prerelease_version_must_increase(prerelease_repo, version):
+    errors = _update(
+        prerelease_repo,
+        stem=_PRERELEASE_STEM,
+        version=version,
+        markers=_RENAMED_MARKERS,
+    )
+
+    assert len(errors) == 1
+    assert "must be greater than 1.1.0" in errors[0]
 
 
 def test_uncommitted_change_is_checked(repo):

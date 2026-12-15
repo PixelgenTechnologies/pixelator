@@ -20,6 +20,7 @@ DEFAULT_PANEL_DIR = (
     / "resources"
     / "panels"
 )
+PRERELEASE_SUFFIX = "-prerelease"
 _SEQUENCE_COLUMNS = ["sequence_1", "sequence_2"]
 
 
@@ -37,6 +38,11 @@ class PanelInfo:
     def product_key(self) -> str:
         """Identify the product, falling back on the name."""
         return self.product or self.name
+
+    @property
+    def is_prerelease(self) -> bool:
+        """Tell whether the file name marks a prerelease, whose version is free."""
+        return self.path.stem.endswith(PRERELEASE_SUFFIX)
 
 
 def load_panel(path: Path) -> PanelInfo:

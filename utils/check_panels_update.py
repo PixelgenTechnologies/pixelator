@@ -10,6 +10,9 @@ merge-base of ``--base`` and HEAD must satisfy:
 2. The set of ``(sequence_1, sequence_2)`` pairs is unchanged. Marker ids may
    change.
 
+A ``-prerelease`` panel has no version in its file name, so its major and minor
+version may also increase in place. Its sequences may change when they do.
+
 Added, deleted and renamed files have no earlier version to compare with and
 are skipped.
 """
@@ -39,10 +42,11 @@ def check_updates(updates: Sequence[tuple[PanelInfo, PanelInfo]]) -> list[str]:
     errors = []
     for base, head in updates:
         name = head.path.name
-        if (base.version.major, base.version.minor) != (
+        same_minor = (base.version.major, base.version.minor) == (
             head.version.major,
             head.version.minor,
-        ):
+        )
+        if not same_minor and not head.is_prerelease:
             errors.append(
                 f"{name}: version changed from {base.version} to {head.version}, "
                 "but only the patch version can change in place. Add a new panel "
@@ -52,6 +56,8 @@ def check_updates(updates: Sequence[tuple[PanelInfo, PanelInfo]]) -> list[str]:
             errors.append(
                 f"{name}: version {head.version} must be greater than {base.version}"
             )
+        if not same_minor and head.is_prerelease:
+            continue
         added = set(head.sequences - base.sequences)
         removed = set(base.sequences - head.sequences)
         if added or removed:

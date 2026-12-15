@@ -44,7 +44,8 @@ jobs:
           uv run python utils/check_panels_static.py
 
       # Fails if a panel modified in the PR changes its sequences or does not
-      # only raise its patch version.
+      # only raise its patch version. Prerelease panels can also raise their major
+      # or minor version, and then change their sequences.
       - name: Check panel updates
         run: |
           uv run python utils/check_panels_update.py --base "origin/${{ github.base_ref }}"

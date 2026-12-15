@@ -21,10 +21,9 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from packaging.version import Version
-from panel_files import DEFAULT_PANEL_DIR, PanelInfo, load_panels
+from panel_files import DEFAULT_PANEL_DIR, PRERELEASE_SUFFIX, PanelInfo, load_panels
 
 _VERSIONED_STEM = re.compile(r"-v(?P<major>\d+)\.(?P<minor>\d+)$")
-_PRERELEASE_SUFFIX = "-prerelease"
 
 
 def check_unique_versions(panels: Sequence[PanelInfo]) -> list[str]:
@@ -60,10 +59,10 @@ def check_filenames(panels: Sequence[PanelInfo]) -> list[str]:
                     f"{panel.path.name}: version {panel.version} must start with "
                     f"{expected[0]}.{expected[1]} to match the file name"
                 )
-        elif not stem.endswith(_PRERELEASE_SUFFIX):
+        elif not panel.is_prerelease:
             errors.append(
                 f"{panel.path.name}: file name must end with -v<major>.<minor> "
-                f"or {_PRERELEASE_SUFFIX}"
+                f"or {PRERELEASE_SUFFIX}"
             )
     return errors
 

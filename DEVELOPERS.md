@@ -175,6 +175,9 @@ uv run python utils/check_panels_update.py --base origin/dev
 -   **Same sequences:** the set of `(sequence_1, sequence_2)` pairs must not change.
     `marker_id` values may change.
 
+Panels ending in `-prerelease` can also raise their major or minor version in place, and
+their sequences can change when they do. A patch bump must still keep the same sequences.
+
 ## Testing pixelator
 
 Pixelator uses `pytest` to run tests. We have a number of different types of tests that can be run.
