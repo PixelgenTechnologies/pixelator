@@ -33,7 +33,7 @@ def build_components(
         ``output_reads`` and the ``REMOVAL_COLUMNS`` (0 for a component that
         lost nothing).
     """
-    components = con.execute(
+    components = con.sql(
         f"""
         SELECT c.component, c.hash_enrichment_factor, c.called_sample AS sample,
             i.input_reads, o.output_reads
@@ -61,7 +61,9 @@ def build_components(
 def count_input_reads(con: duckdb.DuckDBPyConnection) -> int:
     """Return the reads of every component of the input, whether or not it is kept."""
     return int(
-        con.execute("SELECT COALESCE(SUM(read_count), 0) FROM edgelist").fetchone()[0]
+        con.execute("SELECT COALESCE(SUM(read_count), 0) FROM edgelist").fetchall()[0][
+            0
+        ]
     )
 
 
@@ -84,7 +86,7 @@ def count_original_hashes(
         have.
     """
     antibodies = sorted(hashing_antibodies)
-    counts = con.execute(
+    counts = con.sql(
         f"""
         SELECT c.component, m.marker, COALESCE(h.n, 0) AS n
         FROM {CALLS_TABLE} c
@@ -95,7 +97,7 @@ def count_original_hashes(
         ) h USING (component, marker)
         ORDER BY c.component
         """,
-        {"antibodies": antibodies},
+        params={"antibodies": antibodies},
     ).pl()
     wide = counts.pivot(on="marker", index="component", values="n")
     return wide.select(

@@ -94,4 +94,4 @@ def call_samples(
         """,
         {"threshold": enrichment_threshold, "undetermined": undetermined_sample_name},
     )
-    return con.execute(f"SELECT * FROM {CALLS_TABLE} ORDER BY component").pl()
+    return con.sql(f"SELECT * FROM {CALLS_TABLE} ORDER BY component").pl()

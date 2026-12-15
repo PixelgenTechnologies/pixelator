@@ -120,14 +120,14 @@ def _find_stranded_nodes(
     for components in plan_component_batches(sizes, batch_edges):
         # The range lets DuckDB skip row groups, the list drops the unaffected
         # components that fall inside it. pixelator-core reads the UMIs as UInt64.
-        edges = con.execute(
+        edges = con.sql(
             f"""
             SELECT umi1::UBIGINT AS umi1, umi2::UBIGINT AS umi2, component
             FROM {_FILTERED_VIEW}
             WHERE component BETWEEN $first AND $last
                 AND component IN (SELECT UNNEST($components))
             """,
-            {
+            params={
                 "first": components[0],
                 "last": components[-1],
                 "components": components,
@@ -195,7 +195,7 @@ def _removal_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
         ``removed_incompatible_hashes``, ``removed_stranded_nodes`` and
         ``total_removed_in_sample_calling``.
     """
-    return con.execute(
+    return con.sql(
         f"""
         WITH incompatible AS (
             SELECT component, COUNT(*) AS n FROM {_INCOMPATIBLE_TABLE} GROUP BY component
