@@ -1,7 +1,7 @@
 """Removal of incompatible hashing UMIs and of the pieces they leave behind.
 
 Every step runs on a DuckDB connection with an ``edgelist`` view of the pool and
-the ``hash_map`` and ``calls`` tables left by ``call_samples``:
+the ``hash_umis`` and ``calls`` tables left by ``call_samples``:
 
 1. ``remove_incompatible_edges`` finds the UMIs whose hashing antibody belongs
    to another sample than the component's called sample, and writes the edges
@@ -22,7 +22,7 @@ import pixelator_core
 import polars as pl
 
 from pixelator.common.duckdb_utils import duckdb_escape_literal
-from pixelator.pna.sample_calling.calling import CALLS_TABLE, HASH_MAP_TABLE
+from pixelator.pna.sample_calling.calling import CALLS_TABLE, HASH_UMIS_TABLE
 from pixelator.pna.utils.batching import DEFAULT_BATCH_EDGES, plan_component_batches
 
 FINAL_EDGELIST_VIEW = "final_edgelist"
@@ -63,16 +63,8 @@ def remove_incompatible_edges(
     con.execute(
         f"""
         CREATE OR REPLACE TEMP TABLE {_INCOMPATIBLE_TABLE} AS
-        SELECT e.component, e.umi1 AS umi
-        FROM edgelist e
-        JOIN {CALLS_TABLE} c USING (component)
-        JOIN {HASH_MAP_TABLE} h ON e.marker_1 = h.marker
-        WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
-        UNION
-        SELECT e.component, e.umi2 AS umi
-        FROM edgelist e
-        JOIN {CALLS_TABLE} c USING (component)
-        JOIN {HASH_MAP_TABLE} h ON e.marker_2 = h.marker
+        SELECT DISTINCT h.component, h.umi
+        FROM {HASH_UMIS_TABLE} h JOIN {CALLS_TABLE} c USING (component)
         WHERE c.called_sample <> $undetermined AND h.sample <> c.called_sample
         """,
         {"undetermined": undetermined_sample_name},
