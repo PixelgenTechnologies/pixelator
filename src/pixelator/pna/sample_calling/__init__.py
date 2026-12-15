@@ -155,7 +155,7 @@ def sample_calling(
                 if save_undetermined or sample != undetermined_sample_name
             ]
             edgelists = write_sample_edgelists(
-                con, samples, hashing_antibody_mapping, work_dir
+                con, samples, hashing_antibody_mapping.hashing_antibodies, work_dir
             )
 
         output_files = {}
@@ -169,7 +169,7 @@ def sample_calling(
                 components,
                 original_hash_counts,
                 panel,
-                hashing_antibody_mapping,
+                hashing_antibody_mapping.hashing_antibodies,
             )
 
         null_reasons = {}
