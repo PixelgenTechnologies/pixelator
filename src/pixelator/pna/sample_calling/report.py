@@ -17,7 +17,7 @@ class SampleCallingSampleReport(SampleReport):
 
     report_type: str = "sample_calling"
     number_of_components: int
-    number_of_incompatible_hashes_removed: int | None
+    number_of_incompatible_hashes_removed: int
     input_reads: int
     output_reads: int
 
