@@ -6,7 +6,6 @@ Copyright © 2026 Pixelgen Technologies AB.
 import polars as pl
 import pytest
 
-from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.samplesheet import read_samplesheet
 
 
@@ -126,24 +125,18 @@ def test_read_samplesheet_allows_the_same_values_in_other_pools(tmp_path):
     assert _read(path)["sample"].to_list() == ["A"]
 
 
-def test_from_samplesheet_maps_hash_index_suffixes():
-    """Each sample gets the hashing antibodies ending in its hash index."""
-    rows = pl.DataFrame({"sample": ["PBMC", "Raji"], "hash_index": [1, 2]})
-    all_hashing = {"B2M-1", "B2M-2", "B2M-3", "CD29-1", "CD29-2", "CD29-3"}
-    mapping = HashedAntibodyMapping.from_samplesheet(
-        rows, all_hashing_antibodies=all_hashing
+def test_read_samplesheet_raises_on_a_bad_hash_index_after_the_inferred_rows(tmp_path):
+    """A bad hash_index far down a large sheet gives the same ValueError."""
+    rows = "".join(f"p,S{i},{i + 1}\n" for i in range(150))
+    path = _write(tmp_path, f"pool,sample,hash_index\n{rows}p,bad,abc\n")
+    with pytest.raises(ValueError, match="positive whole number"):
+        _read(path)
+
+
+def test_read_samplesheet_does_not_check_the_rows_of_other_pools(tmp_path):
+    """A bad hash_index and a reserved name in pool q do not fail the run for pool p."""
+    path = _write(
+        tmp_path,
+        "pool,sample,hash_index\np,A,1\nq,p_undetermined,abc\nq,../escape,2\n",
     )
-    assert mapping == {"PBMC": ["B2M-1", "CD29-1"], "Raji": ["B2M-2", "CD29-2"]}
-    assert mapping.hashing_antibodies == all_hashing
-    assert mapping.unmapped_hashing_antibodies == {"B2M-3", "CD29-3"}
-
-
-def test_hashed_antibody_mapping_raises_when_antibody_in_multiple_samples():
-    """The same antibody cannot be assigned to two samples."""
-    with pytest.raises(
-        ValueError, match="Antibody hash 'h1' is assigned to multiple samples"
-    ):
-        HashedAntibodyMapping(
-            mapping={"A": ["h1"], "B": ["h1"]},
-            all_hashing_antibodies=["h1"],
-        )
+    assert _read(path).rows() == [("A", 1)]
