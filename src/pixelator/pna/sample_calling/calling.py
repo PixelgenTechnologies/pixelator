@@ -30,8 +30,8 @@ def call_samples(
     hash count divided by the second highest, which is taken as 1 when it is 0.
     It is 0 for a component without hashing UMIs.
 
-    Leaves the tables ``hash_umis`` (component, umi, sample), with one row per
-    hashing UMI of each component, and ``calls`` on ``con``.
+    Leaves the tables ``hash_umis`` (component, umi, marker, sample), with one row
+    per hashing UMI of each component, and ``calls`` on ``con``.
 
     Args:
         con: A connection with an ``edgelist`` table or view.
@@ -52,10 +52,10 @@ def call_samples(
         CREATE OR REPLACE TEMP TABLE {HASH_UMIS_TABLE} AS
         -- A UMI carries its marker in marker_1 when it is a umi1 and in
         -- marker_2 when it is a umi2, so both sides are kept.
-        SELECT DISTINCT e.component, e.umi1 AS umi, h.sample
+        SELECT DISTINCT e.component, e.umi1 AS umi, h.marker, h.sample
         FROM edgelist e JOIN _hash_map_rows h ON e.marker_1 = h.marker
         UNION ALL
-        SELECT DISTINCT e.component, e.umi2 AS umi, h.sample
+        SELECT DISTINCT e.component, e.umi2 AS umi, h.marker, h.sample
         FROM edgelist e JOIN _hash_map_rows h ON e.marker_2 = h.marker
         """
     )

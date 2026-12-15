@@ -144,9 +144,9 @@ def sample_calling(
                 batch_edges,
                 remove_incompatible,
             )
-            components = build_components(con, calls, removal)
+            components = build_components(con, removal)
             original_hash_counts = count_original_hashes(
-                con, calls, hashing_antibody_mapping.hashing_antibodies
+                con, hashing_antibody_mapping.hashing_antibodies
             )
             input_reads = count_input_reads(con)
             samples = [

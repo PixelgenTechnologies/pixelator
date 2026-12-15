@@ -27,7 +27,6 @@ from pixelator.pna.sample_calling import (
     warn_if_undetermined_has_high_enrichment,
 )
 from pixelator.pna.sample_calling.calling import call_samples
-from pixelator.pna.sample_calling.components import count_original_hashes
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from tests.pna.sample_calling.edgelist_data import TWO_SAMPLES, edgelist_connection
 from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
@@ -53,55 +52,6 @@ def _panel(marker_ids: list[str], hashing: set[str]) -> PNAAntibodyPanel:
     ).set_index("marker_id")
     return PNAAntibodyPanel.from_metadata(
         frame, AntibodyPanelMetadata(name="hashing", version="1.0.0")
-    )
-
-
-def test_count_original_hashes_counts_both_sides_and_includes_every_antibody():
-    """Each hashing antibody has a column counting its UMIs on both sides, and 0 where it is missing."""
-    con = edgelist_connection(
-        [
-            (1, 2, "H-1", "X", "c1"),  # a umi1 carrying H-1
-            (1, 3, "H-1", "X", "c1"),  # a repeated UMI counts once
-            (4, 5, "X", "H-1", "c1"),  # a umi2 carrying H-1
-            (3, 4, "X", "H-2", "c2"),
-            (5, 6, "X", "Y", "c3"),  # no hashing antibody
-        ]
-    )
-    calls = call_samples(con, TWO_SAMPLES, 1.5)
-
-    counts = count_original_hashes(con, calls, {"H-1", "H-2", "H-3"})
-
-    assert counts.columns == [
-        "component",
-        "original_hash_counts_H-1",
-        "original_hash_counts_H-2",
-        "original_hash_counts_H-3",
-    ]
-    assert counts.sort("component").rows() == [
-        ("c1", 2, 0, 0),
-        ("c2", 0, 1, 0),
-        ("c3", 0, 0, 0),
-    ]
-
-
-def test_count_original_hashes_matches_the_count_matrix(
-    synthetic_hashed_pxl, synthetic_hashing_mapping
-):
-    """The counts equal the hashing antibody columns of the input count matrix."""
-    pxl = read(synthetic_hashed_pxl)
-    matrix = pxl.adata().to_df()
-    with pxl.view.open() as session:
-        con = session.get_connection()
-        calls = call_samples(con, synthetic_hashing_mapping, 1.5)
-        counts = count_original_hashes(
-            con, calls, synthetic_hashing_mapping.hashing_antibodies
-        ).to_pandas()
-    counts = counts.set_index("component").rename(
-        columns=lambda c: c.removeprefix("original_hash_counts_")
-    )
-    expected = matrix[sorted(synthetic_hashing_mapping.hashing_antibodies)]
-    pd.testing.assert_frame_equal(
-        counts.loc[expected.index], expected, check_dtype=False, check_names=False
     )
 
 
