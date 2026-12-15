@@ -270,7 +270,6 @@ def test_sample_calling_writes_a_null_file_for_a_sample_without_components(
         output_folder=tmp_path,
         enrichment_threshold=ENRICHMENT_THRESHOLD,
         save_undetermined=False,
-        pool_metadata={"panel_name": "kept"},
     )
 
     assert sorted(result.output_files) == sorted([*SAMPLE_NAMES, "Empty"])
@@ -280,7 +279,10 @@ def test_sample_calling_writes_a_null_file_for_a_sample_without_components(
     empty = PxlFile(result.output_files["Empty"])
     assert empty.is_null_file()
     assert empty.null_reason() == result.null_reasons["Empty"]
-    assert empty.metadata()["panel_name"] == "kept"
+    assert (
+        empty.metadata()["panel_name"]
+        == PxlFile(synthetic_hashed_pxl).metadata()["panel_name"]
+    )
     assert not any(
         PxlFile(path).is_null_file()
         for sample, path in result.output_files.items()
