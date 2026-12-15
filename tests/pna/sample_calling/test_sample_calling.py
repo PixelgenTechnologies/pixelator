@@ -19,7 +19,10 @@ from pixelator.pna.config.panel import PNAAntibodyPanel, collapsed_hashing_marke
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
 from pixelator.pna.sample_calling import (
     create_final_report,
+    create_null_final_report,
+    create_null_sample_report,
     create_sample_report,
+    create_sample_reports,
     sample_calling,
     warn_if_undetermined_has_high_enrichment,
 )
@@ -897,6 +900,48 @@ def test_create_sample_report_sums_the_sample_components():
     assert report.output_reads == 30
 
 
+def test_create_null_sample_report_is_failed_with_no_counts():
+    """A null sample report carries its reason and zero counts."""
+    report = create_null_sample_report("S", "why")
+    assert report.sample_id == "S"
+    assert report.status == "failed"
+    assert report.null_reason == "why"
+    assert report.number_of_components == 0
+    assert report.number_of_incompatible_hashes_removed == 0
+    assert report.input_reads == 0
+    assert report.output_reads == 0
+
+
+def test_create_null_final_report_is_failed_for_the_whole_pool():
+    """A null final report is failed, covers all samples and carries its reason."""
+    report = create_null_final_report("why")
+    assert report.sample_id == "all"
+    assert report.status == "failed"
+    assert report.null_reason == "why"
+    assert report.number_of_components == 0
+    assert report.hash_enrichment_factors_per_sample == {}
+
+
+def test_create_sample_reports_covers_components_and_null_samples_sorted():
+    """Every sample with components or a null file gets a report, sorted by name."""
+    components = _components([("a", "Raji", 10.0, 10), ("b", "undetermined", 1.2, 5)])
+    reports = create_sample_reports(components, {"PBMC": "why"})
+
+    assert list(reports) == ["PBMC", "Raji", "undetermined"]
+    assert reports["PBMC"].status == "failed"
+    assert reports["PBMC"].null_reason == "why"
+    assert reports["Raji"].number_of_components == 1
+    assert reports["undetermined"].status == "passed"
+    assert reports["undetermined"].number_of_components == 1
+
+
+def test_create_final_report_sorts_the_enrichment_factors_by_component():
+    """The factors of a sample follow the component order, whatever the row order."""
+    components = _components([("c2", "PBMC", 9.5, 20), ("c1", "PBMC", 10.0, 30)])
+    report = create_final_report(components, input_reads=50)
+    assert report.hash_enrichment_factors_per_sample["PBMC"] == [10.0, 9.5]
+
+
 def test_sample_calling_caps_every_connection_with_its_memory_limit(
     synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path, monkeypatch
 ):
@@ -956,6 +1001,13 @@ def test_sample_calling_skips_the_undetermined_file_but_keeps_its_components(
         assert rows["output_reads"].sum() == obs["reads_in_component"].sum()
 
 
+def _undetermined(factors: list[float]) -> pl.DataFrame:
+    """Components that are all undetermined, with the given enrichment factors."""
+    return _components(
+        [(f"c{i}", "undetermined", factor, 1) for i, factor in enumerate(factors)]
+    )
+
+
 def test_warn_if_undetermined_has_high_enrichment_logs_when_fraction_above_five_percent(
     caplog,
 ):
@@ -966,7 +1018,7 @@ def test_warn_if_undetermined_has_high_enrichment_logs_when_fraction_above_five_
     """
     with caplog.at_level(logging.WARNING, logger="pixelator.pna.sample_calling"):
         warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=np.array([10.5] * 6 + [1.5] * 94),
+            _undetermined([10.5] * 6 + [1.5] * 94),
             enrichment_threshold=10.0,
         )
     assert len(caplog.records) == 1
@@ -984,7 +1036,7 @@ def test_warn_if_undetermined_has_high_enrichment_no_log_when_fraction_is_exactl
     """
     with caplog.at_level(logging.WARNING, logger="pixelator.pna.sample_calling"):
         warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=np.array([10.5] * 5 + [1.5] * 95),
+            _undetermined([10.5] * 5 + [1.5] * 95),
             enrichment_threshold=10.0,
         )
     assert caplog.records == []
@@ -1000,11 +1052,11 @@ def test_warn_if_undetermined_has_high_enrichment_no_log_when_all_at_or_below_th
     """
     with caplog.at_level(logging.WARNING, logger="pixelator.pna.sample_calling"):
         warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=np.full(50, 10.0),
+            _undetermined([10.0] * 50),
             enrichment_threshold=10.0,
         )
         warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=np.array([1.5, 2.5, 5.0]),
+            _undetermined([1.5, 2.5, 5.0]),
             enrichment_threshold=10.0,
         )
     assert caplog.records == []
@@ -1018,7 +1070,21 @@ def test_warn_if_undetermined_has_high_enrichment_logs_for_single_high_value(cap
     """
     with caplog.at_level(logging.WARNING, logger="pixelator.pna.sample_calling"):
         warn_if_undetermined_has_high_enrichment(
-            undetermined_enrichment_factors=np.array([10.5]),
+            _undetermined([10.5]),
             enrichment_threshold=10.0,
         )
     assert len(caplog.records) == 1
+
+
+def test_warn_if_undetermined_has_high_enrichment_no_log_without_undetermined(caplog):
+    """A table with no undetermined rows logs nothing, whatever the other samples hold.
+
+    Args:
+        caplog: Caplog.
+    """
+    with caplog.at_level(logging.WARNING, logger="pixelator.pna.sample_calling"):
+        warn_if_undetermined_has_high_enrichment(
+            _components([("a", "PBMC", 50.0, 10)]),
+            enrichment_threshold=10.0,
+        )
+    assert caplog.records == []

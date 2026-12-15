@@ -5,8 +5,6 @@ Copyright © 2025 Pixelgen Technologies AB.
 
 import logging
 
-import numpy as np
-import pandas as pd
 import polars as pl
 
 from pixelator.pna.report.models.base import SampleReport
@@ -19,7 +17,7 @@ class SampleCallingSampleReport(SampleReport):
 
     report_type: str = "sample_calling"
     number_of_components: int
-    number_of_incompatible_hashes_removed: int | None
+    number_of_incompatible_hashes_removed: int
     input_reads: int
     output_reads: int
 
@@ -84,6 +82,52 @@ def create_null_sample_report(
     )
 
 
+def create_sample_reports(
+    components: pl.DataFrame, null_reasons: dict[str, str]
+) -> dict[str, SampleCallingSampleReport]:
+    """Create the report of every sample, sorted by sample name.
+
+    A sample gets a report when it has components (undetermined included,
+    whether or not its file was saved) or a null pxl file.
+
+    Args:
+        components: One row per component left after sample calling.
+        null_reasons: Why each sample with a null pxl file has no components.
+
+    Returns:
+        The report of each sample, keyed by sample name.
+    """
+    samples = sorted({*components["sample"], *null_reasons})
+    return {
+        sample: create_null_sample_report(sample, null_reasons[sample])
+        if sample in null_reasons
+        else create_sample_report(components, sample)
+        for sample in samples
+    }
+
+
+def create_null_final_report(null_reason: str) -> SampleCallingTotalReport:
+    """Create the final report of a pool whose input pxl file is null.
+
+    Args:
+        null_reason: Why the pool has no components.
+
+    Returns:
+        A failed report with no components and no reads.
+    """
+    return SampleCallingTotalReport(
+        sample_id="all",
+        product_id="single-cell-pna",
+        number_of_components=0,
+        percentage_of_components_successfully_called=0.0,
+        hash_enrichment_factors_per_sample={},
+        input_reads=0,
+        output_reads=0,
+        status="failed",
+        null_reason=null_reason,
+    )
+
+
 def create_final_report(
     components: pl.DataFrame,
     input_reads: int,
@@ -130,7 +174,7 @@ def create_final_report(
 
 
 def warn_if_undetermined_has_high_enrichment(
-    undetermined_enrichment_factors: pd.Series | np.ndarray,
+    components: pl.DataFrame,
     enrichment_threshold: float,
     undetermined_sample_name: str = "undetermined",
 ) -> None:
@@ -140,17 +184,19 @@ def warn_if_undetermined_has_high_enrichment(
     dominated by one hash, suggesting the samplesheet may have wrong sample indices.
 
     Args:
-        undetermined_enrichment_factors: Hash enrichment factors for undetermined components.
+        components: One row per component left after sample calling, with
+            ``sample`` and ``hash_enrichment_factor``.
         enrichment_threshold: Minimum hash enrichment factor required to assign a component to a
             sample.
         undetermined_sample_name: Name to use for undetermined components. Defaults to
             "undetermined".
     """
-    if (
-        np.sum(undetermined_enrichment_factors > enrichment_threshold)
-        / len(undetermined_enrichment_factors)
-        > 0.05
-    ):
+    factors = components.filter(pl.col("sample") == undetermined_sample_name)[
+        "hash_enrichment_factor"
+    ]
+    if factors.is_empty():
+        return
+    if (factors > enrichment_threshold).mean() > 0.05:
         logger.warning(
             f"There are more than 5% of components in {undetermined_sample_name} that have a high hash enrichment factor. "
             "This may indicate that the samplesheet has the wrong sample indices."
