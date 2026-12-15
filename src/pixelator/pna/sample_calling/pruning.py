@@ -3,14 +3,17 @@
 Every step runs on a DuckDB connection with an ``edgelist`` view of the pool and
 the ``hash_umis`` and ``calls`` tables left by ``call_samples``:
 
-1. ``remove_incompatible_edges`` finds the UMIs whose hashing antibody belongs
+``prune_components`` runs these steps in order:
+
+1. ``_remove_incompatible_edges`` finds the UMIs whose hashing antibody belongs
    to another sample than the component's called sample, and writes the edges
-   that touch none of them to a parquet file sorted by component.
-2. ``find_stranded_nodes`` runs pixelator-core connected components on the
+   that touch none of them to a parquet file sorted by component. The
+   ``filtered_edgelist`` view reads that file.
+2. ``_find_stranded_nodes`` runs pixelator-core connected components on the
    components that lost edges, in batches of whole components, and records the
    nodes outside the largest piece of each component.
-3. ``final_edgelist`` and ``removal_stats`` give the remaining edges and the
-   number of removed UMIs per component.
+3. ``_create_final_edgelist`` and ``_removal_stats`` give the remaining edges
+   (the ``final_edgelist`` view) and the number of removed UMIs per component.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
@@ -35,18 +38,12 @@ REMOVAL_COLUMNS = [
 
 _INCOMPATIBLE_TABLE = "incompatible_umis"
 _STRANDED_TABLE = "stranded_umis"
-_BATCH_COMPONENTS_TABLE = "batch_components"
-_BATCH_EDGES_TABLE = "batch_edges"
-_BATCH_PARTITIONS_TABLE = "batch_partitions"
-_BATCH_TABLES = [_BATCH_COMPONENTS_TABLE, _BATCH_EDGES_TABLE, _BATCH_PARTITIONS_TABLE]
-_STAGING_FRAME = "_staging_frame"
+_BATCH_EDGES = "_batch_edges"
+_BATCH_PIECES = "_batch_pieces"
+_FILTERED_VIEW = "filtered_edgelist"
 
 
-def _sql_path(path: Path) -> str:
-    return f"'{duckdb_escape_literal(str(path))}'"
-
-
-def remove_incompatible_edges(
+def _remove_incompatible_edges(
     con: duckdb.DuckDBPyConnection,
     filtered_path: Path,
     undetermined_sample_name: str,
@@ -58,7 +55,8 @@ def remove_incompatible_edges(
     touching one is dropped. Undetermined components keep all their edges.
 
     Leaves the table ``incompatible_umis(component, umi)`` on ``con``, with the
-    incompatible UMIs of each component that has any.
+    incompatible UMIs of each component that has any, and the view
+    ``filtered_edgelist`` over ``filtered_path``.
     """
     con.execute(
         f"""
@@ -83,25 +81,19 @@ def remove_incompatible_edges(
                     WHERE i.component = e.component AND i.umi = e.umi2
                 )
             ORDER BY e.component
-        ) TO {_sql_path(filtered_path)} (FORMAT parquet)
+        ) TO '{duckdb_escape_literal(filtered_path)}' (FORMAT parquet)
+        """
+    )
+    con.execute(
+        f"""
+        CREATE OR REPLACE TEMP VIEW {_FILTERED_VIEW} AS
+        SELECT * FROM read_parquet('{duckdb_escape_literal(filtered_path)}')
         """
     )
 
 
-def _replace_temp_table(
-    con: duckdb.DuckDBPyConnection, name: str, frame: pl.DataFrame
-) -> None:
-    """Create or replace the temporary table ``name`` with the rows of ``frame``."""
-    con.register(_STAGING_FRAME, frame)
-    con.execute(
-        f"CREATE OR REPLACE TEMP TABLE {name} AS SELECT * FROM {_STAGING_FRAME}"
-    )
-    con.unregister(_STAGING_FRAME)
-
-
-def find_stranded_nodes(
+def _find_stranded_nodes(
     con: duckdb.DuckDBPyConnection,
-    filtered_path: Path,
     batch_edges: int = DEFAULT_BATCH_EDGES,
 ) -> None:
     """Record the nodes outside the largest piece of each component that lost edges.
@@ -110,54 +102,55 @@ def find_stranded_nodes(
     searched. They are grouped into batches of about ``batch_edges`` edges, and
     each batch goes through ``pixelator_core.run_connected_components`` on its
     own, so memory follows the batch size rather than the pool size. Ties
-    between equally large pieces go to the smallest partition id.
+    between equally large pieces go to an arbitrary but repeatable piece.
 
-    Leaves the table ``stranded_umis(umi, component)`` on ``con``. The ``batch_*``
-    tables it uses are replaced for each batch and dropped at the end.
+    Leaves the table ``stranded_umis(umi, component)`` on ``con``.
     """
-    filtered = f"read_parquet({_sql_path(filtered_path)})"
     con.execute(
         f"CREATE OR REPLACE TEMP TABLE {_STRANDED_TABLE} (umi UBIGINT, component VARCHAR)"
     )
     sizes = con.execute(
         f"""
-        SELECT component, COUNT(*) FROM {filtered}
+        SELECT component, COUNT(*) FROM {_FILTERED_VIEW}
         WHERE component IN (SELECT component FROM {_INCOMPATIBLE_TABLE})
         GROUP BY component
         ORDER BY component
         """
     ).fetchall()
     for components in plan_component_batches(sizes, batch_edges):
-        _replace_temp_table(
-            con, _BATCH_COMPONENTS_TABLE, pl.DataFrame({"component": components})
-        )
-        # The range lets DuckDB skip row groups, the semi-join drops the
-        # unaffected components that fall inside the range. pixelator-core
-        # reads the UMIs as UInt64.
-        con.execute(
+        # The range lets DuckDB skip row groups, the list drops the unaffected
+        # components that fall inside it. pixelator-core reads the UMIs as UInt64.
+        edges = con.execute(
             f"""
-            CREATE OR REPLACE TEMP TABLE {_BATCH_EDGES_TABLE} AS
             SELECT umi1::UBIGINT AS umi1, umi2::UBIGINT AS umi2, component
-            FROM {filtered}
+            FROM {_FILTERED_VIEW}
             WHERE component BETWEEN $first AND $last
-                AND component IN (SELECT component FROM {_BATCH_COMPONENTS_TABLE})
+                AND component IN (SELECT UNNEST($components))
             """,
-            {"first": components[0], "last": components[-1]},
+            {
+                "first": components[0],
+                "last": components[-1],
+                "components": components,
+            },
+        ).pl()
+        pieces = pl.DataFrame(
+            pixelator_core.run_connected_components(
+                edges["umi1"].to_numpy(), edges["umi2"].to_numpy()
+            )
         )
-        edges = con.execute(f"SELECT umi1, umi2 FROM {_BATCH_EDGES_TABLE}").fetchnumpy()
-        pieces = pixelator_core.run_connected_components(edges["umi1"], edges["umi2"])
-        _replace_temp_table(con, _BATCH_PARTITIONS_TABLE, pl.DataFrame(pieces))
+        con.register(_BATCH_EDGES, edges)
+        con.register(_BATCH_PIECES, pieces)
         con.execute(
             f"""
             INSERT INTO {_STRANDED_TABLE}
             WITH nodes AS (
                 SELECT n.umi, n.component, p.components AS partition_id
                 FROM (
-                    SELECT umi1 AS umi, component FROM {_BATCH_EDGES_TABLE}
+                    SELECT umi1 AS umi, component FROM {_BATCH_EDGES}
                     UNION
-                    SELECT umi2 AS umi, component FROM {_BATCH_EDGES_TABLE}
+                    SELECT umi2 AS umi, component FROM {_BATCH_EDGES}
                 ) n
-                JOIN {_BATCH_PARTITIONS_TABLE} p ON n.umi = p.umis
+                JOIN {_BATCH_PIECES} p ON n.umi = p.umis
             ),
             kept AS (
                 SELECT component, partition_id
@@ -171,11 +164,12 @@ def find_stranded_nodes(
             ANTI JOIN kept USING (component, partition_id)
             """
         )
-    for table in _BATCH_TABLES:
-        con.execute(f"DROP TABLE IF EXISTS {table}")
+    if sizes:
+        con.unregister(_BATCH_EDGES)
+        con.unregister(_BATCH_PIECES)
 
 
-def create_final_edgelist(con: duckdb.DuckDBPyConnection, filtered_path: Path) -> None:
+def _create_final_edgelist(con: duckdb.DuckDBPyConnection) -> None:
     """Create the ``final_edgelist`` view: filtered edges without stranded nodes.
 
     Both ends of an edge are in the same piece, so checking ``umi1`` is enough.
@@ -183,13 +177,13 @@ def create_final_edgelist(con: duckdb.DuckDBPyConnection, filtered_path: Path) -
     con.execute(
         f"""
         CREATE OR REPLACE TEMP VIEW {FINAL_EDGELIST_VIEW} AS
-        SELECT f.* FROM read_parquet({_sql_path(filtered_path)}) f
+        SELECT f.* FROM {_FILTERED_VIEW} f
         ANTI JOIN {_STRANDED_TABLE} s ON f.umi1 = s.umi AND f.component = s.component
         """
     )
 
 
-def removal_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
+def _removal_stats(con: duckdb.DuckDBPyConnection) -> pl.DataFrame:
     """Return the number of removed UMIs of each component that lost any.
 
     ``removed_stranded_nodes`` covers every removed UMI that was not an
@@ -245,7 +239,7 @@ def prune_components(
     the view holds every edge and nothing is removed.
 
     Returns:
-        The ``removal_stats`` of the components that lost UMIs.
+        The removal stats of the components that lost UMIs.
     """
     if not remove_incompatible:
         con.execute(
@@ -256,7 +250,7 @@ def prune_components(
             | {column: pl.Int64 for column in REMOVAL_COLUMNS}
         )
     filtered_path = work_dir / "filtered_edgelist.parquet"
-    remove_incompatible_edges(con, filtered_path, undetermined_sample_name)
-    find_stranded_nodes(con, filtered_path, batch_edges)
-    create_final_edgelist(con, filtered_path)
-    return removal_stats(con)
+    _remove_incompatible_edges(con, filtered_path, undetermined_sample_name)
+    _find_stranded_nodes(con, batch_edges)
+    _create_final_edgelist(con)
+    return _removal_stats(con)
