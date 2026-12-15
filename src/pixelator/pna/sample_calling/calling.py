@@ -8,7 +8,7 @@ import polars as pl
 
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 
-HASH_MAP_TABLE = "hash_map"
+HASH_UMIS_TABLE = "hash_umis"
 CALLS_TABLE = "calls"
 
 
@@ -30,7 +30,8 @@ def call_samples(
     hash count divided by the second highest, which is taken as 1 when it is 0.
     It is 0 for a component without hashing UMIs.
 
-    Leaves the tables ``hash_map`` (marker, sample) and ``calls`` on ``con``.
+    Leaves the tables ``hash_umis`` (component, umi, sample), with one row per
+    hashing UMI of each component, and ``calls`` on ``con``.
 
     Args:
         con: A connection with an ``edgelist`` table or view.
@@ -47,57 +48,48 @@ def call_samples(
         hashing_antibody_mapping.to_marker_table(undetermined_sample_name),
     )
     con.execute(
-        f"CREATE OR REPLACE TEMP TABLE {HASH_MAP_TABLE} AS SELECT * FROM _hash_map_rows"
+        f"""
+        CREATE OR REPLACE TEMP TABLE {HASH_UMIS_TABLE} AS
+        -- A UMI carries its marker in marker_1 when it is a umi1 and in
+        -- marker_2 when it is a umi2, so both sides are kept.
+        SELECT DISTINCT e.component, e.umi1 AS umi, h.sample
+        FROM edgelist e JOIN _hash_map_rows h ON e.marker_1 = h.marker
+        UNION ALL
+        SELECT DISTINCT e.component, e.umi2 AS umi, h.sample
+        FROM edgelist e JOIN _hash_map_rows h ON e.marker_2 = h.marker
+        """
     )
     con.unregister("_hash_map_rows")
     con.execute(
         f"""
         CREATE OR REPLACE TEMP TABLE {CALLS_TABLE} AS
-        WITH hash_umis AS (
-            -- A UMI carries its marker in marker_1 when it is a umi1 and in
-            -- marker_2 when it is a umi2, so both sides are counted and added.
-            SELECT e.component, h.sample, COUNT(DISTINCT e.umi1) AS n
-            FROM edgelist e JOIN {HASH_MAP_TABLE} h ON e.marker_1 = h.marker
-            GROUP BY ALL
-            UNION ALL
-            SELECT e.component, h.sample, COUNT(DISTINCT e.umi2) AS n
-            FROM edgelist e JOIN {HASH_MAP_TABLE} h ON e.marker_2 = h.marker
-            GROUP BY ALL
-        ),
-        ranked AS (
-            -- Ordering equal counts by sample only makes the ranking repeatable:
-            -- a tie gives an enrichment factor of 1, so the component is not called
-            -- unless the threshold is 1 or less.
-            SELECT component, sample, SUM(n)::DOUBLE AS hash_count,
-                ROW_NUMBER() OVER (
-                    PARTITION BY component ORDER BY SUM(n) DESC, sample
-                ) AS rnk
-            FROM hash_umis
+        WITH hash_counts AS (
+            SELECT component, sample, COUNT(*)::DOUBLE AS hash_count
+            FROM {HASH_UMIS_TABLE}
             GROUP BY component, sample
         ),
         top2 AS (
-            SELECT component,
-                ANY_VALUE(sample) FILTER (rnk = 1) AS top_sample,
-                MAX(hash_count) FILTER (rnk = 1) AS top_count,
-                COALESCE(MAX(hash_count) FILTER (rnk = 2), 0) AS second_count
-            FROM ranked
-            GROUP BY component
+            -- Ordering equal counts by sample only makes the pick repeatable:
+            -- a tie gives an enrichment factor of 1, so the component is not
+            -- called unless the threshold is 1 or less.
+            SELECT component, sample AS top_sample, hash_count AS top_count,
+                COALESCE(LEAD(hash_count) OVER w, 0) AS second_count
+            FROM hash_counts
+            WINDOW w AS (PARTITION BY component ORDER BY hash_count DESC, sample)
+            QUALIFY ROW_NUMBER() OVER w = 1
         ),
         enrichment AS (
             SELECT c.component, t.top_sample,
-                CASE
-                    WHEN t.top_count IS NULL THEN 0.0
-                    ELSE t.top_count / GREATEST(t.second_count, 1)
-                END AS hash_enrichment_factor
+                COALESCE(t.top_count / GREATEST(t.second_count, 1), 0.0)
+                    AS hash_enrichment_factor
             FROM (SELECT DISTINCT component FROM edgelist) c
             LEFT JOIN top2 t USING (component)
         )
         SELECT component, hash_enrichment_factor,
-            CASE
-                WHEN top_sample IS NULL OR hash_enrichment_factor < $threshold
-                    THEN $undetermined
-                ELSE top_sample
-            END AS called_sample
+            COALESCE(
+                CASE WHEN hash_enrichment_factor >= $threshold THEN top_sample END,
+                $undetermined
+            ) AS called_sample
         FROM enrichment
         """,
         {"threshold": enrichment_threshold, "undetermined": undetermined_sample_name},
