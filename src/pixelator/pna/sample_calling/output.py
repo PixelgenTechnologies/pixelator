@@ -60,18 +60,16 @@ def write_sample_edgelists(
             schema={"hashed_marker": pl.String, "base_marker": pl.String},
         ),
     )
-    edgelist_columns = {
-        row[0] for row in con.execute(f"DESCRIBE {FINAL_EDGELIST_VIEW}").fetchall()
-    }
-    uei_count_sql = "e.uei_count, " if "uei_count" in edgelist_columns else ""
+    # Every input column is kept, except that the two markers get their collapsed names.
     con.execute(
         f"""
         CREATE OR REPLACE TEMP VIEW {_SAMPLE_EDGELIST_VIEW} AS
         SELECT
-            e.umi1, e.umi2, e.read_count, {uei_count_sql}
-            COALESCE(hm1.base_marker, e.marker_1) AS marker_1,
-            COALESCE(hm2.base_marker, e.marker_2) AS marker_2,
-            e.component, c.called_sample
+            e.* REPLACE (
+                COALESCE(hm1.base_marker, e.marker_1) AS marker_1,
+                COALESCE(hm2.base_marker, e.marker_2) AS marker_2
+            ),
+            c.called_sample
         FROM {FINAL_EDGELIST_VIEW} e
         JOIN {CALLS_TABLE} c USING (component)
         LEFT JOIN {_HASH_MARKER_MAP_TABLE} hm1 ON e.marker_1 = hm1.hashed_marker
