@@ -35,6 +35,11 @@ REMOVAL_COLUMNS = [
 
 _INCOMPATIBLE_TABLE = "incompatible_umis"
 _STRANDED_TABLE = "stranded_umis"
+_BATCH_COMPONENTS_TABLE = "batch_components"
+_BATCH_EDGES_TABLE = "batch_edges"
+_BATCH_PARTITIONS_TABLE = "batch_partitions"
+_BATCH_TABLES = [_BATCH_COMPONENTS_TABLE, _BATCH_EDGES_TABLE, _BATCH_PARTITIONS_TABLE]
+_STAGING_FRAME = "_staging_frame"
 
 
 def _sql_path(path: Path) -> str:
@@ -91,10 +96,20 @@ def remove_incompatible_edges(
     )
 
 
+def _replace_temp_table(
+    con: duckdb.DuckDBPyConnection, name: str, frame: pl.DataFrame
+) -> None:
+    """Create or replace the temporary table ``name`` with the rows of ``frame``."""
+    con.register(_STAGING_FRAME, frame)
+    con.execute(
+        f"CREATE OR REPLACE TEMP TABLE {name} AS SELECT * FROM {_STAGING_FRAME}"
+    )
+    con.unregister(_STAGING_FRAME)
+
+
 def find_stranded_nodes(
     con: duckdb.DuckDBPyConnection,
     filtered_path: Path,
-    work_dir: Path,
     batch_edges: int = DEFAULT_BATCH_EDGES,
 ) -> None:
     """Record the nodes outside the largest piece of each component that lost edges.
@@ -105,7 +120,8 @@ def find_stranded_nodes(
     own, so memory follows the batch size rather than the pool size. Ties
     between equally large pieces go to the smallest partition id.
 
-    Leaves the table ``stranded_umis(umi, component)`` on ``con``.
+    Leaves the table ``stranded_umis(umi, component)`` on ``con``. The ``batch_*``
+    tables it uses are replaced for each batch and dropped at the end.
     """
     filtered = f"read_parquet({_sql_path(filtered_path)})"
     con.execute(
@@ -119,41 +135,37 @@ def find_stranded_nodes(
         ORDER BY component
         """
     ).fetchall()
-    batch_edges_path = work_dir / "batch_edges.parquet"
-    partitions_path = work_dir / "batch_partitions.parquet"
     for components in plan_component_batches(sizes, batch_edges):
-        con.register(
-            "_batch_components", pl.DataFrame({"component": components}).to_arrow()
+        _replace_temp_table(
+            con, _BATCH_COMPONENTS_TABLE, pl.DataFrame({"component": components})
         )
         # The range lets DuckDB skip row groups, the semi-join drops the
         # unaffected components that fall inside the range. pixelator-core
         # reads the UMIs as UInt64.
         con.execute(
             f"""
-            COPY (
-                SELECT umi1::UBIGINT AS umi1, umi2::UBIGINT AS umi2, component
-                FROM {filtered}
-                WHERE component BETWEEN $first AND $last
-                    AND component IN (SELECT component FROM _batch_components)
-            ) TO {_sql_path(batch_edges_path)} (FORMAT parquet)
+            CREATE OR REPLACE TEMP TABLE {_BATCH_EDGES_TABLE} AS
+            SELECT umi1::UBIGINT AS umi1, umi2::UBIGINT AS umi2, component
+            FROM {filtered}
+            WHERE component BETWEEN $first AND $last
+                AND component IN (SELECT component FROM {_BATCH_COMPONENTS_TABLE})
             """,
             {"first": components[0], "last": components[-1]},
         )
-        con.unregister("_batch_components")
-        pixelator_core.run_connected_components(
-            str(batch_edges_path), str(partitions_path)
-        )
+        edges = con.execute(f"SELECT umi1, umi2 FROM {_BATCH_EDGES_TABLE}").fetchnumpy()
+        pieces = pixelator_core.run_connected_components(edges["umi1"], edges["umi2"])
+        _replace_temp_table(con, _BATCH_PARTITIONS_TABLE, pl.DataFrame(pieces))
         con.execute(
             f"""
             INSERT INTO {_STRANDED_TABLE}
             WITH nodes AS (
-                SELECT n.umi, n.component, p.partition_id
+                SELECT n.umi, n.component, p.components AS partition_id
                 FROM (
-                    SELECT umi1 AS umi, component FROM read_parquet({_sql_path(batch_edges_path)})
+                    SELECT umi1 AS umi, component FROM {_BATCH_EDGES_TABLE}
                     UNION
-                    SELECT umi2 AS umi, component FROM read_parquet({_sql_path(batch_edges_path)})
+                    SELECT umi2 AS umi, component FROM {_BATCH_EDGES_TABLE}
                 ) n
-                JOIN read_parquet({_sql_path(partitions_path)}) p USING (umi)
+                JOIN {_BATCH_PARTITIONS_TABLE} p ON n.umi = p.umis
             ),
             kept AS (
                 SELECT component, partition_id
@@ -167,8 +179,8 @@ def find_stranded_nodes(
             ANTI JOIN kept USING (component, partition_id)
             """
         )
-    batch_edges_path.unlink(missing_ok=True)
-    partitions_path.unlink(missing_ok=True)
+    for table in _BATCH_TABLES:
+        con.execute(f"DROP TABLE IF EXISTS {table}")
 
 
 def create_final_edgelist(con: duckdb.DuckDBPyConnection, filtered_path: Path) -> None:
@@ -253,6 +265,6 @@ def prune_components(
         )
     filtered_path = work_dir / "filtered_edgelist.parquet"
     remove_incompatible_edges(con, filtered_path, undetermined_sample_name)
-    find_stranded_nodes(con, filtered_path, work_dir, batch_edges)
+    find_stranded_nodes(con, filtered_path, batch_edges)
     create_final_edgelist(con, filtered_path)
     return removal_stats(con)
