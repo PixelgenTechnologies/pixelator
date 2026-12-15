@@ -72,7 +72,6 @@ def sample_calling(
     memory_limit: int | None = None,
     batch_edges: int = DEFAULT_BATCH_EDGES,
     save_undetermined: bool = True,
-    pool_metadata: dict | None = None,
 ) -> SampleCallingResult:
     """Split components of a pixel dataset by their sample.
 
@@ -102,8 +101,6 @@ def sample_calling(
             searching for connected components.
         save_undetermined: Whether to save a file for undetermined components.
             They are part of the result either way.
-        pool_metadata: The metadata of the input pxl file, which is copied onto the
-            null pxl file of a sample that has no components.
 
     Returns:
         The files written and the components left after sample calling. Every
@@ -126,6 +123,8 @@ def sample_calling(
         ) as work_dir_name,
     ):
         panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
+        # A sample without components gets a null file with the pool's metadata.
+        pool_metadata = next(iter(input_pxl.metadata().values()), {})
         work_dir = Path(work_dir_name)
         # Everything is decided and every edgelist is written with the input
         # session, and the session is closed before any output file is opened.
@@ -158,37 +157,37 @@ def sample_calling(
                 con, samples, hashing_antibody_mapping.hashing_antibodies, work_dir
             )
 
-        output_files = {}
-        for sample in samples:
-            logger.info("Writing sample calling output for sample: %s", sample)
-            output_files[sample] = output_folder / f"{sample}.dehashed.pxl"
-            write_sample_pxl(
-                output_files[sample],
-                sample,
-                edgelists[sample],
-                components,
-                original_hash_counts,
-                panel,
-                hashing_antibody_mapping.hashing_antibodies,
-            )
-
-        null_reasons = {}
-        for sample in hashing_antibody_mapping.samples:
-            if sample in output_files:
-                continue
-            null_reasons[sample] = (
+        null_reasons = {
+            sample: (
                 f"All edges of the components called for sample '{sample}' were removed."
                 if sample in calls["called_sample"]
                 else f"No components were called for sample '{sample}'."
             )
-            logger.warning("%s Writing a null pxl file.", null_reasons[sample])
+            for sample in hashing_antibody_mapping.samples
+            if sample not in edgelists
+        }
+        output_files = {}
+        for sample in [*samples, *null_reasons]:
             output_files[sample] = output_folder / f"{sample}.dehashed.pxl"
-            write_null_pxl(
-                output_files[sample],
-                sample_name=sample,
-                reason=null_reasons[sample],
-                source_metadata=pool_metadata,
-            )
+            if sample in null_reasons:
+                logger.warning("%s Writing a null pxl file.", null_reasons[sample])
+                write_null_pxl(
+                    output_files[sample],
+                    sample_name=sample,
+                    reason=null_reasons[sample],
+                    source_metadata=pool_metadata,
+                )
+            else:
+                logger.info("Writing sample calling output for sample: %s", sample)
+                write_sample_pxl(
+                    output_files[sample],
+                    sample,
+                    edgelists[sample],
+                    components,
+                    original_hash_counts,
+                    panel,
+                    hashing_antibody_mapping.hashing_antibodies,
+                )
 
     return SampleCallingResult(output_files, components, input_reads, null_reasons)
 

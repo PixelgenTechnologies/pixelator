@@ -6,66 +6,30 @@ Copyright © 2026 Pixelgen Technologies AB.
 from pathlib import Path
 
 import duckdb
-import pandas as pd
 import polars as pl
 
-from pixelator.common.config import AntibodyPanelMetadata
 from pixelator.pna import read
-from pixelator.pna.anndata import pna_edgelist_to_anndata
-from pixelator.pna.config.panel import PNAAntibodyPanel
-from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
+from pixelator.pna.pixeldataset.io import PxlFile
 from pixelator.pna.sample_calling import sample_calling
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.output import (
     _markers_after_hash_collapse,
     write_sample_edgelists,
 )
+from tests.pna.sample_calling.synthetic_data import build_panel, write_input_pxl
 
-
-def _panel(marker_ids: list[str], hashing: set[str]) -> PNAAntibodyPanel:
-    frame = pd.DataFrame(
-        {
-            "marker_id": marker_ids,
-            "control": [False] * len(marker_ids),
-            "sequence_1": ["AAAA", "AAAC", "AAAG", "AAAT", "AACA"][: len(marker_ids)],
-            "sequence_2": ["CCCC", "CCCA", "CCCG", "CCCT", "CCAC"][: len(marker_ids)],
-            "sample_hashing": [marker_id in hashing for marker_id in marker_ids],
-        }
-    ).set_index("marker_id")
-    return PNAAntibodyPanel.from_metadata(
-        frame, AntibodyPanelMetadata(name="hashing", version="1.0.0")
-    )
-
-
-def _write_dehashing_input(
-    target: Path, panel: PNAAntibodyPanel, *, with_uei_count: bool = True
-) -> None:
-    """Write a pxl file with one component of three edges over PD-1 and HashA-1.
-
-    The graph is kept connected so that stranded node removal does not drop
-    counts that the tests look at.
-    """
-    columns = {
-        "umi1": pl.Series([1, 2, 3], dtype=pl.UInt64),
-        "umi2": pl.Series([2, 3, 4], dtype=pl.UInt64),
-        "read_count": pl.Series([10, 10, 10], dtype=pl.UInt32),
-        "marker_1": ["PD-1", "PD-1", "HashA-1"],
-        "marker_2": ["PD-1", "HashA-1", "HashA-1"],
-        "component": ["c1", "c1", "c1"],
-    }
-    if with_uei_count:
-        columns["uei_count"] = pl.Series([5, 5, 5], dtype=pl.UInt32)
-    with PixelFileWriter(target) as writer:
-        writer.write_edgelist(pl.DataFrame(columns))
-        adata = pna_edgelist_to_anndata(writer.get_connection(), panel=panel)
-        writer.write_panel(panel)
-        writer.write_adata(adata)
-        writer.write_metadata({"sample_name": "input", "version": "0.1.0"})
+# One component of three edges over PD-1 and HashA-1. The graph is kept connected
+# so that stranded node removal does not drop the counts that the tests look at.
+_DEHASHING_EDGES = [
+    (1, 2, "PD-1", "PD-1", "c1"),
+    (2, 3, "PD-1", "HashA-1", "c1"),
+    (3, 4, "HashA-1", "HashA-1", "c1"),
+]
 
 
 def test_markers_after_hash_collapse_appends_missing_bases():
     """Hashing clones drop out, and each new collapsed base is appended once, sorted."""
-    panel = _panel(
+    panel = build_panel(
         ["PD-1", "B2M", "CD29-1", "CD29-2", "ACTB-1"],
         {"CD29-1", "CD29-2", "ACTB-1"},
     )
@@ -174,9 +138,9 @@ def test_sample_calling_does_not_strip_suffix_from_non_hash_markers(
     antibodies, not for arbitrary biological marker IDs that happen to end
     with `-<digits>`.
     """
-    panel = _panel(["PD-1", "HashA", "HashA-1", "HashB-2"], {"HashA-1", "HashB-2"})
+    panel = build_panel(["PD-1", "HashA", "HashA-1", "HashB-2"], {"HashA-1", "HashB-2"})
     target = tmp_path / "input.pxl"
-    _write_dehashing_input(target, panel)
+    write_input_pxl(target, _DEHASHING_EDGES, panel, uei_count=True)
     input_pxl = read(target)
     original_counts = input_pxl.adata().to_df()
 
@@ -206,9 +170,9 @@ def test_sample_calling_keeps_collapsed_hash_marker_missing_from_panel(
     tmp_path: Path,
 ):
     """A collapsed hashing id stays in var when the panel has no such marker."""
-    panel = _panel(["PD-1", "HashA-1"], {"HashA-1"})
+    panel = build_panel(["PD-1", "HashA-1"], {"HashA-1"})
     target = tmp_path / "input.pxl"
-    _write_dehashing_input(target, panel)
+    write_input_pxl(target, _DEHASHING_EDGES, panel, uei_count=True)
 
     out_dir = tmp_path / "out"
     out_dir.mkdir()
@@ -231,9 +195,9 @@ def test_sample_calling_keeps_collapsed_hash_marker_missing_from_panel(
 
 def test_sample_calling_without_uei_count(tmp_path: Path):
     """sample_calling succeeds when the input edgelist has no uei_count column."""
-    panel = _panel(["PD-1", "HashA", "HashA-1", "HashB-2"], {"HashA-1", "HashB-2"})
+    panel = build_panel(["PD-1", "HashA", "HashA-1", "HashB-2"], {"HashA-1", "HashB-2"})
     target = tmp_path / "input.pxl"
-    _write_dehashing_input(target, panel, with_uei_count=False)
+    write_input_pxl(target, _DEHASHING_EDGES, panel)
 
     out_dir = tmp_path / "out"
     out_dir.mkdir()

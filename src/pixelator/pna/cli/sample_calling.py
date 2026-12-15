@@ -148,7 +148,6 @@ def sample_calling_cli(
                 remove_incompatible=remove_incompatible,
                 save_undetermined=save_undetermined,
                 enrichment_threshold=enrichment_threshold,
-                pool_metadata=pool_metadata,
             )
 
     for report in sample_reports:
@@ -195,7 +194,6 @@ def _call_pool(
     remove_incompatible: bool,
     save_undetermined: bool,
     enrichment_threshold: float,
-    pool_metadata: dict,
 ) -> tuple[list[SampleCallingSampleReport], SampleCallingTotalReport]:
     """Call the samples of a pool and write one pxl file for each of them.
 
@@ -216,7 +214,6 @@ def _call_pool(
         enrichment_threshold=enrichment_threshold,
         undetermined_sample_name=undetermined_sample_name,
         save_undetermined=save_undetermined,
-        pool_metadata=pool_metadata,
     )
     warn_if_undetermined_has_high_enrichment(
         result.components, enrichment_threshold, undetermined_sample_name
