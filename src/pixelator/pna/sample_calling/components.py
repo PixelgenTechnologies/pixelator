@@ -3,15 +3,18 @@
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
+from collections.abc import Collection
+
 import duckdb
 import polars as pl
 
 from pixelator.pna.config.panel import ORIGINAL_HASH_COUNTS_PREFIX
+from pixelator.pna.sample_calling.calling import CALLS_TABLE, HASH_UMIS_TABLE
 from pixelator.pna.sample_calling.pruning import FINAL_EDGELIST_VIEW, REMOVAL_COLUMNS
 
 
 def build_components(
-    con: duckdb.DuckDBPyConnection, calls: pl.DataFrame, removal: pl.DataFrame
+    con: duckdb.DuckDBPyConnection, removal: pl.DataFrame
 ) -> pl.DataFrame:
     """Gather what sample calling decided about each component that has edges left.
 
@@ -20,23 +23,26 @@ def build_components(
     it is in none of the output files.
 
     Args:
-        con: A connection with an ``edgelist`` table and the ``final_edgelist`` view.
-        calls: The ``calls`` of ``call_samples``.
+        con: A connection with an ``edgelist`` table, the ``final_edgelist`` view
+            and the ``calls`` table left by ``call_samples``.
         removal: The ``removal_stats`` of the components that lost UMIs.
 
     Returns:
         One row per component, sorted by sample and component, with
-        ``component``, ``sample``, ``hash_enrichment_factor``, ``input_reads``,
+        ``component``, ``hash_enrichment_factor``, ``sample``, ``input_reads``,
         ``output_reads`` and the ``REMOVAL_COLUMNS`` (0 for a component that
         lost nothing).
     """
-    reads = con.execute(
+    components = con.execute(
         f"""
-        SELECT i.component, i.input_reads, o.output_reads
-        FROM (
+        SELECT c.component, c.hash_enrichment_factor, c.called_sample AS sample,
+            i.input_reads, o.output_reads
+        FROM {CALLS_TABLE} c
+        JOIN (
             SELECT component, SUM(read_count)::BIGINT AS input_reads
             FROM edgelist GROUP BY component
-        ) i
+        ) i USING (component)
+        -- inner: a component with no edges left is in no output file
         JOIN (
             SELECT component, SUM(read_count)::BIGINT AS output_reads
             FROM {FINAL_EDGELIST_VIEW} GROUP BY component
@@ -44,9 +50,9 @@ def build_components(
         """
     ).pl()
     return (
-        calls.rename({"called_sample": "sample"})
-        .join(reads, on="component")
-        .join(removal.select("component", *REMOVAL_COLUMNS), on="component", how="left")
+        components.join(
+            removal.select("component", *REMOVAL_COLUMNS), on="component", how="left"
+        )
         .with_columns(pl.col(REMOVAL_COLUMNS).fill_null(0))
         .sort("sample", "component")
     )
@@ -60,7 +66,7 @@ def count_input_reads(con: duckdb.DuckDBPyConnection) -> int:
 
 
 def count_original_hashes(
-    con: duckdb.DuckDBPyConnection, calls: pl.DataFrame, hashing_antibodies: set[str]
+    con: duckdb.DuckDBPyConnection, hashing_antibodies: Collection[str]
 ) -> pl.DataFrame:
     """Count the UMIs of every hashing antibody in each component of the input.
 
@@ -68,51 +74,36 @@ def count_original_hashes(
     distinct UMIs carrying each antibody, as in the count matrix.
 
     Args:
-        con: A connection with an ``edgelist`` table.
-        calls: The ``calls`` of ``call_samples``, which lists every component.
+        con: A connection on which ``call_samples`` has run.
         hashing_antibodies: Every hashing antibody of the panel.
 
     Returns:
-        One row per component, with ``component`` and one column
-        ``original_hash_counts_<antibody>`` for each hashing antibody, sorted by
-        antibody. The count is 0 for an antibody a component does not have.
+        One row per component, sorted by component, with ``component`` and one
+        column ``original_hash_counts_<antibody>`` for each hashing antibody,
+        sorted by antibody. The count is 0 for an antibody a component does not
+        have.
     """
-    con.register(
-        "_hashing_antibodies",
-        pl.DataFrame(
-            {"marker": sorted(hashing_antibodies)}, schema={"marker": pl.String}
-        ).to_arrow(),
-    )
+    antibodies = sorted(hashing_antibodies)
     counts = con.execute(
-        """
-        SELECT component, marker, SUM(n)::BIGINT AS n
-        FROM (
-            SELECT component, marker_1 AS marker, COUNT(DISTINCT umi1) AS n
-            FROM edgelist
-            WHERE marker_1 IN (SELECT marker FROM _hashing_antibodies)
-            GROUP BY ALL
-            UNION ALL
-            SELECT component, marker_2 AS marker, COUNT(DISTINCT umi2) AS n
-            FROM edgelist
-            WHERE marker_2 IN (SELECT marker FROM _hashing_antibodies)
-            GROUP BY ALL
-        )
-        GROUP BY component, marker
-        """
+        f"""
+        SELECT c.component, m.marker, COALESCE(h.n, 0) AS n
+        FROM {CALLS_TABLE} c
+        CROSS JOIN (SELECT UNNEST($antibodies::VARCHAR[]) AS marker) m
+        LEFT JOIN (
+            SELECT component, marker, COUNT(*) AS n
+            FROM {HASH_UMIS_TABLE} GROUP BY component, marker
+        ) h USING (component, marker)
+        ORDER BY c.component
+        """,
+        {"antibodies": antibodies},
     ).pl()
-    con.unregister("_hashing_antibodies")
     wide = counts.pivot(on="marker", index="component", values="n")
-    return (
-        calls.select("component")
-        .join(wide, on="component", how="left")
-        .select(
-            "component",
-            *[
-                (pl.col(antibody) if antibody in wide.columns else pl.lit(0))
-                .fill_null(0)
-                .cast(pl.UInt32)
-                .alias(f"{ORIGINAL_HASH_COUNTS_PREFIX}{antibody}")
-                for antibody in sorted(hashing_antibodies)
-            ],
-        )
+    return wide.select(
+        "component",
+        *[
+            pl.col(antibody)
+            .cast(pl.UInt32)
+            .alias(f"{ORIGINAL_HASH_COUNTS_PREFIX}{antibody}")
+            for antibody in antibodies
+        ],
     )
