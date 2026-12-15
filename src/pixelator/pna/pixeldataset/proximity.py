@@ -26,6 +26,7 @@ from pixelator.pna.pixeldataset.proximity_tensor import (
     ProximityTensor,
     ProximityTensorMetric,
     compute_proximity_tensor_from_directed_pairs,
+    proximity_tensor_from_polars,
 )
 from pixelator.pna.utils import normalize_input_to_list, normalize_input_to_set
 
@@ -297,7 +298,10 @@ class Proximity:
                 }
             ).unique(subset=["sample", "component"], keep="first")
             c_idx_s = proximity_df.select("sample", "component").join(
-                obs_lookup, on=["sample", "component"], how="left"
+                obs_lookup,
+                on=["sample", "component"],
+                how="left",
+                maintain_order="left",
             )["_c_idx"]
         else:
             unique_comp_names = list(dict.fromkeys(comp_names))
@@ -461,7 +465,9 @@ class Proximity:
 
         Applies any active component, marker, ``min_marker_count``, and
         ``background_threshold_pct`` filters while keeping per-component total
-        edge counts unchanged.
+        edge counts unchanged. Respects ``calculate_from_edgelist``: when
+        ``True``, scores are computed from the edgelist; when ``False``, scores
+        are read from the stored ``proximity`` table.
 
         Args:
             metrics: Metrics to populate on the returned
@@ -469,8 +475,10 @@ class Proximity:
                 Defaults to ``("log2_ratio", "join_count_z")``.
             dtype: Floating-point precision for score arrays (``"float32"`` or
                 ``"float64"``). ``join_count_p`` is always stored in ``float64``.
-            min_std: Minimum standard deviation floor for ``join_count_z``.
-            chunk_size: Number of components processed per batch.
+            min_std: Minimum standard deviation floor for ``join_count_z`` when
+                computing from the edgelist.
+            chunk_size: Number of components processed per batch when computing
+                from the edgelist.
 
         Returns:
             A :class:`~pixelator.pna.pixeldataset.proximity_tensor.ProximityTensor`
@@ -483,6 +491,22 @@ class Proximity:
             )
             passing_df = self._passing_markers_from_adata(adata)
             if passing_df.is_empty():
+                if not self._calculate_from_edgelist:
+                    empty_prox = pl.DataFrame(
+                        schema={
+                            "sample": pl.String,
+                            "component": pl.String,
+                            "marker_1": pl.String,
+                            "marker_2": pl.String,
+                        }
+                    )
+                    return proximity_tensor_from_polars(
+                        empty_prox,
+                        metrics=metrics,
+                        dtype=dtype,
+                        min_std=min_std,
+                        chunk_size=chunk_size,
+                    )
                 empty_pairs = pl.DataFrame(
                     schema={
                         "sample": pl.String,
@@ -504,6 +528,32 @@ class Proximity:
             query_components = self._resolve_query_components(adata, passing_df)
         else:
             query_components = normalize_input_to_list(self._components)
+
+        if not self._calculate_from_edgelist:
+            query = self._query_builder.proximity_query(
+                query_components,
+                normalize_input_to_list(self._markers),
+                calculate_from_edgelist=False,
+                passing_markers_table=(
+                    _PASSING_MARKERS_TABLE if passing_df is not None else None
+                ),
+                passing_markers_has_sample=(
+                    passing_df is not None and "sample" in passing_df.columns
+                ),
+            )
+            with self._view.open() as session:
+                if passing_df is not None:
+                    session.get_connection().register(
+                        _PASSING_MARKERS_TABLE, passing_df.to_arrow()
+                    )
+                df = session.execute_lazy(query).collect()
+            return proximity_tensor_from_polars(
+                df,
+                metrics=metrics,
+                dtype=dtype,
+                min_std=min_std,
+                chunk_size=chunk_size,
+            )
 
         query = self._query_builder.proximity_directed_pairs_query(query_components)
         with self._view.open() as session:

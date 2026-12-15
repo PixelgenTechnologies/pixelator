@@ -480,6 +480,188 @@ def _empty_tensor(
     )
 
 
+def _validate_tensor_options(
+    metrics: Iterable[ProximityTensorMetric],
+    dtype: Literal["float32", "float64"],
+    min_std: float,
+    chunk_size: int,
+) -> tuple[tuple[ProximityTensorMetric, ...], np.dtype[np.floating]]:
+    """Validate common ProximityTensor construction parameters."""
+    metrics_tuple = tuple(dict.fromkeys(metrics))
+    if not metrics_tuple:
+        raise ValueError("metrics must contain at least one metric name.")
+    invalid_metrics = [m for m in metrics_tuple if m not in _SUPPORTED_METRICS_SET]
+    if invalid_metrics:
+        raise ValueError(
+            f"Unsupported metric(s) {invalid_metrics}; expected subset of "
+            f"{ALL_PROXIMITY_TENSOR_METRICS}."
+        )
+    out_dtype: np.dtype[np.floating]
+    if dtype == "float32":
+        out_dtype = np.dtype(np.float32)
+    elif dtype == "float64":
+        out_dtype = np.dtype(np.float64)
+    else:
+        raise ValueError(f"dtype must be 'float32' or 'float64', got {dtype!r}.")
+    if (
+        isinstance(min_std, bool)
+        or not isinstance(min_std, (int, float, np.integer, np.floating))
+        or not np.isfinite(min_std)
+        or min_std <= 0
+    ):
+        raise ValueError(f"min_std must be a positive finite number, got {min_std!r}.")
+    if (
+        isinstance(chunk_size, bool)
+        or not isinstance(chunk_size, (int, np.integer))
+        or chunk_size < 1
+    ):
+        raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}.")
+    return metrics_tuple, out_dtype
+
+
+def proximity_tensor_from_polars(
+    proximity_df: pl.DataFrame,
+    *,
+    metrics: Iterable[ProximityTensorMetric] = DEFAULT_PROXIMITY_TENSOR_METRICS,
+    dtype: Literal["float32", "float64"] = "float64",
+    min_std: float = DEFAULT_MIN_STD,
+    chunk_size: int = DEFAULT_TENSOR_CHUNK_SIZE,
+) -> ProximityTensor:
+    """Pack a long-format proximity Polars DataFrame into a ``(C, P)`` ProximityTensor.
+
+    Args:
+        proximity_df: Long-format proximity table containing ``sample``,
+            ``component``, ``marker_1``, ``marker_2``, and metric columns.
+        metrics: Metrics to populate on the returned :class:`ProximityTensor`.
+            If ``"log2_ratio"`` is requested and not present as a column, it is
+            derived from ``join_count`` and ``join_count_expected_mean``.
+        dtype: Storage floating-point precision for score arrays (``"float32"``
+            or ``"float64"``). ``join_count_p`` is always stored in ``float64``.
+        min_std: Validated for option parity with edgelist scoring.
+        chunk_size: Validated for option parity with edgelist scoring.
+
+    Returns:
+        A :class:`ProximityTensor` with shape ``(C, P)``.
+
+    Raises:
+        ValueError: If options are invalid or a requested metric column is missing.
+    """
+    metrics_tuple, out_dtype = _validate_tensor_options(
+        metrics, dtype, min_std, chunk_size
+    )
+    if proximity_df.is_empty():
+        return _empty_tensor(metrics_tuple, out_dtype)
+
+    if "sample" in proximity_df.columns:
+        df = proximity_df
+    else:
+        df = proximity_df.with_columns(pl.lit("").alias("sample"))
+
+    comp_sample_df = (
+        df.select("component", "sample").unique().sort("component", "sample")
+    )
+    n_comp = comp_sample_df.height
+    comp_list = comp_sample_df["component"].to_list()
+    sample_list = comp_sample_df["sample"].to_list()
+    unique_component_names = comp_sample_df["component"].n_unique() == n_comp
+
+    if unique_component_names:
+        comp_enum = pl.Enum(comp_list)
+        c_idx = (
+            df["component"]
+            .cast(comp_enum)
+            .to_physical()
+            .to_numpy()
+            .astype(np.int64, copy=False)
+        )
+    else:
+        indexed_cs = comp_sample_df.with_row_index("_c_idx")
+        c_idx = (
+            df.select("component", "sample")
+            .join(
+                indexed_cs,
+                on=["component", "sample"],
+                how="left",
+                maintain_order="left",
+            )["_c_idx"]
+            .to_numpy()
+            .astype(np.int64, copy=False)
+        )
+
+    kept_markers = sorted(
+        set(pl.concat([df["marker_1"], df["marker_2"]]).unique().to_list())
+    )
+    n_markers = len(kept_markers)
+    n_pairs = n_markers * (n_markers + 1) // 2
+    marker_enum = pl.Enum(kept_markers)
+    m1 = (
+        df["marker_1"]
+        .cast(marker_enum)
+        .to_physical()
+        .to_numpy()
+        .astype(np.int64, copy=False)
+    )
+    m2 = (
+        df["marker_2"]
+        .cast(marker_enum)
+        .to_physical()
+        .to_numpy()
+        .astype(np.int64, copy=False)
+    )
+    a = np.minimum(m1, m2)
+    b = np.maximum(m1, m2)
+    p_idx = a * (2 * n_markers - a - 1) // 2 + b
+
+    detected = np.zeros((n_comp, n_pairs), dtype=bool)
+    detected[c_idx, p_idx] = True
+
+    metric_arrays: dict[str, np.ndarray | None] = {
+        name: None for name in ALL_PROXIMITY_TENSOR_METRICS
+    }
+    for name in metrics_tuple:
+        if name == "log2_ratio" and "log2_ratio" not in df.columns:
+            if (
+                "join_count" not in df.columns
+                or "join_count_expected_mean" not in df.columns
+            ):
+                raise ValueError(
+                    "Stored proximity table is missing 'log2_ratio' and cannot "
+                    "derive it without 'join_count' and 'join_count_expected_mean'."
+                )
+            jc_vals = df["join_count"].to_numpy().astype(np.float64, copy=False)
+            mean_vals = (
+                df["join_count_expected_mean"].to_numpy().astype(np.float64, copy=False)
+            )
+            vals: np.ndarray = np.log2(
+                np.maximum(jc_vals, 1.0) / np.maximum(mean_vals, 1.0)
+            )
+        elif name not in df.columns:
+            raise ValueError(
+                f"Stored proximity table is missing requested metric column {name!r}."
+            )
+        else:
+            vals = df[name].to_numpy()
+
+        if name == "join_count":
+            arr = np.zeros((n_comp, n_pairs), dtype=np.uint32)
+            arr[c_idx, p_idx] = vals.astype(np.uint32, copy=False)
+        elif name == "join_count_p":
+            arr = np.ones((n_comp, n_pairs), dtype=np.float64)
+            arr[c_idx, p_idx] = vals.astype(np.float64, copy=False)
+        else:
+            arr = np.zeros((n_comp, n_pairs), dtype=out_dtype)
+            arr[c_idx, p_idx] = vals.astype(out_dtype, copy=False)
+        metric_arrays[name] = arr
+
+    return ProximityTensor(
+        components=tuple(comp_list),
+        samples=tuple(sample_list),
+        markers=tuple(kept_markers),
+        detected=detected,
+        **metric_arrays,
+    )
+
+
 def compute_proximity_tensor_from_directed_pairs(
     directed_pairs: pl.DataFrame,
     *,
@@ -522,35 +704,9 @@ def compute_proximity_tensor_from_directed_pairs(
         ValueError: If ``metrics``, ``dtype``, ``min_std``, or ``chunk_size``
             are invalid.
     """
-    metrics_tuple = tuple(dict.fromkeys(metrics))
-    if not metrics_tuple:
-        raise ValueError("metrics must contain at least one metric name.")
-    invalid_metrics = [m for m in metrics_tuple if m not in _SUPPORTED_METRICS_SET]
-    if invalid_metrics:
-        raise ValueError(
-            f"Unsupported metric(s) {invalid_metrics}; expected subset of "
-            f"{ALL_PROXIMITY_TENSOR_METRICS}."
-        )
-    out_dtype: np.dtype[np.floating]
-    if dtype == "float32":
-        out_dtype = np.dtype(np.float32)
-    elif dtype == "float64":
-        out_dtype = np.dtype(np.float64)
-    else:
-        raise ValueError(f"dtype must be 'float32' or 'float64', got {dtype!r}.")
-    if (
-        isinstance(min_std, bool)
-        or not isinstance(min_std, (int, float, np.integer, np.floating))
-        or not np.isfinite(min_std)
-        or min_std <= 0
-    ):
-        raise ValueError(f"min_std must be a positive finite number, got {min_std!r}.")
-    if (
-        isinstance(chunk_size, bool)
-        or not isinstance(chunk_size, (int, np.integer))
-        or chunk_size < 1
-    ):
-        raise ValueError(f"chunk_size must be a positive integer, got {chunk_size!r}.")
+    metrics_tuple, out_dtype = _validate_tensor_options(
+        metrics, dtype, min_std, chunk_size
+    )
 
     if (
         directed_pairs.is_empty()
@@ -582,7 +738,12 @@ def compute_proximity_tensor_from_directed_pairs(
         indexed_cs = comp_sample_df.with_row_index("_c_idx")
         c_idx = (
             directed_pairs.select("component", "sample")
-            .join(indexed_cs, on=["component", "sample"], how="left")["_c_idx"]
+            .join(
+                indexed_cs,
+                on=["component", "sample"],
+                how="left",
+                maintain_order="left",
+            )["_c_idx"]
             .to_numpy()
             .astype(np.int64, copy=False)
         )

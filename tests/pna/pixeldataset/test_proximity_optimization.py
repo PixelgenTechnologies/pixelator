@@ -890,8 +890,25 @@ class TestProximityTensorPath:
                 atol=1e-12,
             )
 
-        # 3. Tensor path must isolate passing_markers by (sample, component) and
+        # 3. Tensor path must isolate passing_markers by (sample, component) for both
+        #    calculate_from_edgelist=True and calculate_from_edgelist=False, and
         #    support obs-based summarize even with duplicate component IDs in obs.index.
+        for calc_from_edges in (True, False):
+            prox_t = multi_ds.proximity(
+                calculate_from_edgelist=calc_from_edges,
+                min_marker_count=20,
+                background_threshold_pct=0.1,
+            )
+            tensor = prox_t.to_tensor(
+                metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+            )
+            assert_frame_equal(
+                _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
+                expected_filtered[_KEY_COLS + _SCORE_COLS],
+                rtol=1e-12,
+                atol=1e-12,
+            )
+
         prox_edges = multi_ds.proximity(
             calculate_from_edgelist=True,
             min_marker_count=20,
@@ -899,12 +916,6 @@ class TestProximityTensorPath:
         )
         tensor = prox_edges.to_tensor(
             metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
-        )
-        assert_frame_equal(
-            _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
-            expected_filtered[_KEY_COLS + _SCORE_COLS],
-            rtol=1e-12,
-            atol=1e-12,
         )
 
         obs = multi_ds.adata(add_clr_transform=False, add_log1p_transform=False).obs
@@ -928,6 +939,62 @@ class TestProximityTensorPath:
             rtol=1e-12,
             atol=1e-12,
         )
+
+    def test_tensor_respects_stored_proximity_table_when_calculate_from_edgelist_false(
+        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
+    ):
+        """`to_tensor()` reads stored `proximity` table when `calculate_from_edgelist=False`."""
+        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
+        base_adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
+
+        # Write a stored proximity table with deliberately distinct join_count_z
+        # values so recomputing from edgelist would immediately diverge.
+        stored_prox = (
+            pna_pxl_dataset.proximity(
+                calculate_from_edgelist=True,
+                add_marker_counts=False,
+                add_logratio=False,
+            )
+            .to_polars()
+            .drop("sample")
+            .with_columns(
+                join_count_z=pl.lit(42.5),
+                join_count_p=pl.lit(0.125),
+            )
+        )
+        out_path = tmp_path / "stored_prox_tensor.pxl"
+        with PixelFileWriter(out_path, exits_ok=True) as writer:
+            writer.write_edgelist(base_edges)
+            writer.write_adata(base_adata)
+            writer.write_proximity(stored_prox)
+            writer.write_metadata(base_meta)
+
+        ds = PNAPixelDataset.from_files(out_path)
+        prox = ds.proximity(
+            calculate_from_edgelist=False,
+            min_marker_count=10,
+            background_threshold_pct=0.001,
+        )
+        tabular = _sort_by_key(prox.to_df())
+        tensor = prox.to_tensor(metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64")
+        tensor_df = _sort_by_key(tensor.to_df())
+
+        assert (tensor_df["join_count_z"] == 42.5).all()
+        assert (tensor_df["join_count_p"] == 0.125).all()
+        assert_frame_equal(
+            tensor_df[_KEY_COLS + _SCORE_COLS],
+            tabular[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+        empty_stored = ds.proximity(
+            calculate_from_edgelist=False, min_marker_count=10_000_000
+        ).to_tensor()
+        assert empty_stored.shape == (0, 0)
 
     def test_tensor_empty_and_validation_errors(self, pna_pxl_dataset: PNAPixelDataset):
         """Empty tensor and invalid parameters behave cleanly."""
