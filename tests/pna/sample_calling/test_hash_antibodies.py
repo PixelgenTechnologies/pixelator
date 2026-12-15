@@ -45,6 +45,13 @@ def test_from_samplesheet_keeps_sample_without_antibodies():
     assert mapping.samples == ["A", "B"]
 
 
+def test_from_samplesheet_requires_hashing_antibodies():
+    """A panel without hashing antibodies cannot be used for sample calling."""
+    rows = pl.DataFrame({"sample": ["A"], "hash_index": [1]})
+    with pytest.raises(ValueError, match="requires hashing markers on the panel"):
+        HashedAntibodyMapping.from_samplesheet(rows, all_hashing_antibodies=set())
+
+
 def test_to_marker_table_assigns_unmapped_to_undetermined():
     """Every hashing antibody gets one row, unmapped ones go to the undetermined sample."""
     mapping = HashedAntibodyMapping(
