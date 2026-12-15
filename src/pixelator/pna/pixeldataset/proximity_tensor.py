@@ -1,9 +1,4 @@
-"""Compact (C, P) proximity tensor representation and chunked NumPy scoring.
-
-Provides a memory-efficient alternative to long-format proximity DataFrames by
-aggregating sparse directed marker-pair counts in DuckDB and scoring the
-upper-triangle marker pairs in cache-friendly chunks of components using exact
-cancellation-free Hypergeometric moments.
+"""Compact ``(n_components, n_pairs)`` proximity tensor representation.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
@@ -30,7 +25,7 @@ ProximityTensorMetric = Literal[
     "log2_ratio",
 ]
 
-ALL_PROXIMITY_TENSOR_METRICS: tuple[ProximityTensorMetric, ...] = (
+ALL_PROXIMITY_TENSOR_METRICS: Sequence[ProximityTensorMetric] = (
     "join_count",
     "join_count_expected_mean",
     "join_count_expected_sd",
@@ -38,7 +33,7 @@ ALL_PROXIMITY_TENSOR_METRICS: tuple[ProximityTensorMetric, ...] = (
     "join_count_p",
     "log2_ratio",
 )
-DEFAULT_PROXIMITY_TENSOR_METRICS: tuple[ProximityTensorMetric, ...] = (
+DEFAULT_PROXIMITY_TENSOR_METRICS: Sequence[ProximityTensorMetric] = (
     "log2_ratio",
     "join_count_z",
 )
@@ -76,9 +71,9 @@ class ProximityTensor:
         join_count_p: Optional ``(C, P)`` float64 array of two-sided p-values.
     """
 
-    components: tuple[str, ...]
-    samples: tuple[str, ...]
-    markers: tuple[str, ...]
+    components: Sequence[str]
+    samples: Sequence[str]
+    markers: Sequence[str]
     detected: np.ndarray
     log2_ratio: np.ndarray | None = None
     join_count_z: np.ndarray | None = None
@@ -114,7 +109,7 @@ class ProximityTensor:
         return np.triu_indices(self.n_markers)
 
     @property
-    def marker_pairs(self) -> tuple[tuple[str, str], ...]:
+    def marker_pairs(self) -> Sequence[tuple[str, str]]:
         """Ordered ``(marker_1, marker_2)`` pairs corresponding to axis 1."""
         triu_i, triu_j = self.pair_indices
         return tuple(
@@ -123,7 +118,7 @@ class ProximityTensor:
         )
 
     @property
-    def available_metrics(self) -> tuple[ProximityTensorMetric, ...]:
+    def available_metrics(self) -> Sequence[ProximityTensorMetric]:
         """Metric names populated on this tensor in canonical column order."""
         return tuple(
             name
@@ -320,8 +315,8 @@ class ProximityTensor:
 
 def _build_group_frame(
     *,
-    components: tuple[str, ...],
-    samples: tuple[str, ...],
+    components: Sequence[str],
+    samples: Sequence[str],
     group_cols: list[str],
     obs: pd.DataFrame | None,
 ) -> pd.DataFrame:
@@ -345,14 +340,53 @@ def _build_group_frame(
             raise ValueError(
                 f"obs is missing required group_vars column(s): {sorted(missing_cols)}."
             )
-        missing_components = [comp for comp in components if comp not in obs.index]
-        if missing_components:
-            raise ValueError(
-                f"obs is missing component(s) present in tensor: {missing_components[:5]}."
+        if obs.index.is_unique:
+            missing_components = [comp for comp in components if comp not in obs.index]
+            if missing_components:
+                raise ValueError(
+                    f"obs is missing component(s) present in tensor: {missing_components[:5]}."
+                )
+            aligned = obs.loc[list(components), extra_cols]
+            for col in extra_cols:
+                data[col] = aligned[col].to_numpy()
+        elif "sample" in obs.columns:
+            obs_keys = pd.DataFrame(
+                {
+                    "_sample": obs["sample"].astype(str).to_numpy(),
+                    "_component": obs.index.astype(str).to_numpy(),
+                    **{col: obs[col].to_numpy() for col in extra_cols},
+                }
+            ).drop_duplicates(subset=["_sample", "_component"], keep="first")
+            tensor_keys = pd.DataFrame(
+                {
+                    "_sample": list(samples),
+                    "_component": list(components),
+                    "_row_idx": np.arange(len(components), dtype=np.intp),
+                }
             )
-        aligned = obs.loc[list(components), extra_cols]
-        for col in extra_cols:
-            data[col] = aligned[col].to_numpy()
+            merged = tensor_keys.merge(
+                obs_keys, on=["_sample", "_component"], how="left", indicator=True
+            )
+            missing_mask = merged["_merge"] != "both"
+            if missing_mask.any():
+                missing_components = merged.loc[missing_mask, "_component"].tolist()
+                raise ValueError(
+                    f"obs is missing component(s) present in tensor: {missing_components[:5]}."
+                )
+            for col in extra_cols:
+                data[col] = merged[col].to_numpy()
+        else:
+            dedup_obs = obs[~obs.index.duplicated(keep="first")]
+            missing_components = [
+                comp for comp in components if comp not in dedup_obs.index
+            ]
+            if missing_components:
+                raise ValueError(
+                    f"obs is missing component(s) present in tensor: {missing_components[:5]}."
+                )
+            aligned = dedup_obs.loc[list(components), extra_cols]
+            for col in extra_cols:
+                data[col] = aligned[col].to_numpy()
 
     return pd.DataFrame(data)
 
@@ -423,7 +457,7 @@ def _summarize_stratum(
 
 
 def _empty_tensor(
-    metrics: tuple[ProximityTensorMetric, ...],
+    metrics: Sequence[ProximityTensorMetric],
     out_dtype: np.dtype,
 ) -> ProximityTensor:
     """Return an empty ``(0, 0)`` ProximityTensor with typed metric arrays."""
@@ -469,8 +503,9 @@ def compute_proximity_tensor_from_directed_pairs(
             :func:`~pixelator.pna.analysis.analytical_proximity_query_helper.directed_pair_counts_query`.
         markers: Optional set of marker names to keep in the output tensor.
         passing_markers: Optional Polars DataFrame with columns ``component``
-            and ``marker`` specifying per-component passing markers (from
-            ``min_marker_count`` / ``background_threshold_pct``).
+            and ``marker`` (and optionally ``sample``) specifying per-component
+            passing markers (from ``min_marker_count`` /
+            ``background_threshold_pct``).
         metrics: Metrics to populate on the returned :class:`ProximityTensor`.
             Defaults to ``("log2_ratio", "join_count_z")``.
         dtype: Storage floating-point precision for score arrays (``"float32"``
@@ -478,7 +513,7 @@ def compute_proximity_tensor_from_directed_pairs(
             and ``join_count_p`` is always stored in ``float64`` to avoid
             underflow at large ``|z|``.
         min_std: Minimum standard deviation floor for ``join_count_z``.
-        chunk_size: Number of components to score per NumPy chunk.
+        chunk_size: Number of components processed per batch.
 
     Returns:
         A :class:`ProximityTensor` with shape ``(C, P)``.
@@ -602,7 +637,8 @@ def compute_proximity_tensor_from_directed_pairs(
     if passing_markers is not None:
         passing_mask = np.zeros((n_comp, n_markers), dtype=bool)
         pm_m_s = passing_markers["marker"].cast(marker_enum, strict=False).to_physical()
-        if unique_component_names:
+        pm_has_sample = "sample" in passing_markers.columns
+        if unique_component_names and not pm_has_sample:
             pm_c_s = (
                 passing_markers["component"].cast(comp_enum, strict=False).to_physical()
             )
@@ -612,13 +648,14 @@ def compute_proximity_tensor_from_directed_pairs(
                 pm_m = pm_m_s.filter(pm_valid_s).to_numpy().astype(np.intp, copy=False)
                 passing_mask[pm_c, pm_m] = True
         else:
+            join_cols = ["sample", "component"] if pm_has_sample else ["component"]
             pm_with_m = passing_markers.with_columns(_m_idx=pm_m_s).filter(
                 pl.col("_m_idx").is_not_null()
             )
             joined = (
                 comp_sample_df.with_row_index("_c_idx")
-                .select("_c_idx", "component")
-                .join(pm_with_m, on="component", how="inner")
+                .select("_c_idx", *join_cols)
+                .join(pm_with_m, on=join_cols, how="inner")
             )
             if not joined.is_empty():
                 passing_mask[

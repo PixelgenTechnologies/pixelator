@@ -75,7 +75,8 @@ class Proximity:
     """Representation of a proximity data.
 
     This class allows you to access the proximity data as a pandas or polars
-    DataFrame, or as a compact ``(n_components, n_pairs)`` :class:`ProximityTensor`
+    DataFrame, or as a compact ``(n_components, n_pairs)``
+    :class:`~pixelator.pna.pixeldataset.proximity_tensor.ProximityTensor`
     via :meth:`to_tensor`. From there you can analyze the data further using your
     favorite data analysis tools.
     """
@@ -149,9 +150,15 @@ class Proximity:
         )
 
     def _passing_markers_from_adata(self, adata: AnnData) -> pl.DataFrame:
-        """Compute ``(component, marker)`` pairs passing count/frequency thresholds."""
+        """Compute per-component passing markers from count/frequency thresholds."""
+        has_sample = "sample" in adata.obs.columns
+        empty_schema: dict[str, pl.DataType] = (
+            {"sample": pl.String(), "component": pl.String(), "marker": pl.String()}
+            if has_sample
+            else {"component": pl.String(), "marker": pl.String()}
+        )
         if adata.n_obs == 0 or adata.n_vars == 0:
-            return pl.DataFrame(schema={"component": pl.String, "marker": pl.String})
+            return pl.DataFrame(schema=empty_schema)
 
         x = _dense_count_matrix(adata)
         counts = np.asarray(x, dtype=np.uint32)
@@ -168,20 +175,23 @@ class Proximity:
 
         comp_idx, marker_idx = np.nonzero(passing)
         if len(comp_idx) == 0:
-            return pl.DataFrame(schema={"component": pl.String, "marker": pl.String})
+            return pl.DataFrame(schema=empty_schema)
 
         comp_names = adata.obs_names.to_numpy(dtype=object)
         marker_names = adata.var_names.to_numpy(dtype=object)
-        return pl.DataFrame(
-            {
-                "component": pl.Series(
-                    "component", comp_names[comp_idx], dtype=pl.String
-                ),
-                "marker": pl.Series(
-                    "marker", marker_names[marker_idx], dtype=pl.String
-                ),
-            }
+        columns: dict[str, pl.Series] = {}
+        if has_sample:
+            sample_names = adata.obs["sample"].astype(str).to_numpy(dtype=object)
+            columns["sample"] = pl.Series(
+                "sample", sample_names[comp_idx], dtype=pl.String
+            )
+        columns["component"] = pl.Series(
+            "component", comp_names[comp_idx], dtype=pl.String
         )
+        columns["marker"] = pl.Series(
+            "marker", marker_names[marker_idx], dtype=pl.String
+        )
+        return pl.DataFrame(columns)
 
     def _resolve_query_components(
         self, adata: AnnData, passing_df: pl.DataFrame
@@ -190,7 +200,7 @@ class Proximity:
         passing_components = passing_df["component"].unique().to_list()
         if self._components is not None:
             return [c for c in passing_components if c in self._components]
-        if len(passing_components) < adata.n_obs:
+        if len(passing_components) < adata.obs_names.nunique():
             return passing_components
         return None
 
@@ -209,6 +219,7 @@ class Proximity:
                 normalize_input_to_list(self._markers),
                 calculate_from_edgelist=self._calculate_from_edgelist,
                 passing_markers_table=_PASSING_MARKERS_TABLE,
+                passing_markers_has_sample="sample" in passing_df.columns,
             )
             with self._view.open() as session:
                 session.get_connection().register(
@@ -266,9 +277,54 @@ class Proximity:
         with np.errstate(divide="ignore", invalid="ignore"):
             freqs = counts.astype(np.float64) / node_counts[:, None]
 
-        comp_enum = pl.Enum(comp_names)
+        if adata.obs_names.is_unique:
+            comp_enum = pl.Enum(comp_names)
+            c_idx_s = (
+                proximity_df["component"].cast(comp_enum, strict=False).to_physical()
+            )
+        elif "sample" in adata.obs.columns and "sample" in proximity_df.columns:
+            obs_lookup = pl.DataFrame(
+                {
+                    "sample": pl.Series(
+                        "sample",
+                        adata.obs["sample"].astype(str).to_list(),
+                        dtype=pl.String,
+                    ),
+                    "component": pl.Series("component", comp_names, dtype=pl.String),
+                    "_c_idx": pl.Series(
+                        "_c_idx", np.arange(len(comp_names), dtype=np.int64)
+                    ),
+                }
+            ).unique(subset=["sample", "component"], keep="first")
+            c_idx_s = proximity_df.select("sample", "component").join(
+                obs_lookup, on=["sample", "component"], how="left"
+            )["_c_idx"]
+        else:
+            unique_comp_names = list(dict.fromkeys(comp_names))
+            first_row_indices = np.fromiter(
+                (comp_names.index(name) for name in unique_comp_names),
+                dtype=np.int64,
+                count=len(unique_comp_names),
+            )
+            counts = counts[first_row_indices]
+            freqs = freqs[first_row_indices]
+            comp_enum = pl.Enum(unique_comp_names)
+            c_idx_s = (
+                proximity_df["component"].cast(comp_enum, strict=False).to_physical()
+            )
+
+        if not adata.var_names.is_unique:
+            unique_marker_names = list(dict.fromkeys(marker_names))
+            first_col_indices = np.fromiter(
+                (marker_names.index(name) for name in unique_marker_names),
+                dtype=np.int64,
+                count=len(unique_marker_names),
+            )
+            counts = counts[:, first_col_indices]
+            freqs = freqs[:, first_col_indices]
+            marker_names = unique_marker_names
+
         marker_enum = pl.Enum(marker_names)
-        c_idx_s = proximity_df["component"].cast(comp_enum, strict=False).to_physical()
         m1_idx_s = (
             proximity_df["marker_1"].cast(marker_enum, strict=False).to_physical()
         )
@@ -380,6 +436,9 @@ class Proximity:
             passing_markers_table=(
                 _PASSING_MARKERS_TABLE if passing_df is not None else None
             ),
+            passing_markers_has_sample=(
+                passing_df is not None and "sample" in passing_df.columns
+            ),
             add_log2_ratio=(self._add_log2_ratio_col and self._calculate_from_edgelist),
         )
         with self._view.open() as session:
@@ -398,26 +457,24 @@ class Proximity:
         min_std: float = DEFAULT_MIN_STD,
         chunk_size: int = DEFAULT_TENSOR_CHUNK_SIZE,
     ) -> ProximityTensor:
-        """Compute proximity scores directly into a compact ``(C, P)`` tensor.
+        """Compute proximity scores as a compact ``(n_components, n_pairs)`` tensor.
 
-        Runs a single sparse directed-pair scan in DuckDB over ``edgelist`` and
-        scores upper-triangle marker pairs in cache-friendly chunks of components
-        using NumPy, bypassing long-format string DataFrame materialization.
-        Active component, marker, ``min_marker_count``, and
-        ``background_threshold_pct`` filters are respected while keeping
-        per-component total edge counts exact.
+        Applies any active component, marker, ``min_marker_count``, and
+        ``background_threshold_pct`` filters while keeping per-component total
+        edge counts unchanged.
 
         Args:
-            metrics: Metrics to populate on the returned :class:`ProximityTensor`.
+            metrics: Metrics to populate on the returned
+                :class:`~pixelator.pna.pixeldataset.proximity_tensor.ProximityTensor`.
                 Defaults to ``("log2_ratio", "join_count_z")``.
             dtype: Floating-point precision for score arrays (``"float32"`` or
-                ``"float64"``). Intermediate calculations run in ``float64``, and
-                ``join_count_p`` is always stored in ``float64``.
+                ``"float64"``). ``join_count_p`` is always stored in ``float64``.
             min_std: Minimum standard deviation floor for ``join_count_z``.
-            chunk_size: Number of components scored per NumPy chunk.
+            chunk_size: Number of components processed per batch.
 
         Returns:
-            A :class:`ProximityTensor` of shape ``(n_components, n_pairs)``.
+            A :class:`~pixelator.pna.pixeldataset.proximity_tensor.ProximityTensor`
+            of shape ``(n_components, n_pairs)``.
         """
         passing_df: pl.DataFrame | None = None
         if self._has_marker_threshold:

@@ -764,6 +764,171 @@ class TestProximityTensorPath:
             atol=1e-12,
         )
 
+    def test_multi_sample_duplicate_component_ids_isolate_counts_and_thresholds(
+        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
+    ):
+        """Duplicate component IDs across samples never crash or leak across samples."""
+        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
+        base_adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
+
+        # Pick 2 components and 3 markers present in both.
+        comp_ids = base_adata.obs_names[:2].tolist()
+        markers = base_adata.var_names[:3].tolist()
+        edges_sub = base_edges.filter(
+            pl.col("component").is_in(comp_ids)
+            & pl.col("marker_1").is_in(markers)
+            & pl.col("marker_2").is_in(markers)
+        )
+        present_markers = sorted(
+            set(edges_sub["marker_1"].to_list()) | set(edges_sub["marker_2"].to_list())
+        )
+        assert len(present_markers) >= 2
+        m_a, m_b = present_markers[0], present_markers[1]
+
+        # Give sample_a high count for m_a (low for m_b) and sample_b the opposite,
+        # using the exact same component IDs in both samples.
+        counts_a = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
+        counts_b = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
+        counts_a[:, present_markers.index(m_a)] = 100
+        counts_a[:, present_markers.index(m_b)] = 2
+        counts_b[:, present_markers.index(m_a)] = 2
+        counts_b[:, present_markers.index(m_b)] = 100
+
+        sample_paths: list[Path] = []
+        for sample_name, x_mat in (("sample_a", counts_a), ("sample_b", counts_b)):
+            adata = make_test_adata(comp_ids, present_markers, x=x_mat)
+            meta = dict(base_meta)
+            meta["sample_name"] = sample_name
+            out_path = tmp_path / f"{sample_name}_dup.pxl"
+            with PixelFileWriter(out_path, exits_ok=True) as writer:
+                writer.write_edgelist(edges_sub)
+                writer.write_adata(adata)
+                writer.write_metadata(meta)
+            # Also write a precomputed proximity table so both edgelist and table paths run.
+            single_ds = PNAPixelDataset.from_files(out_path)
+            precomputed = (
+                single_ds.proximity(
+                    calculate_from_edgelist=True,
+                    add_marker_counts=False,
+                    add_logratio=False,
+                )
+                .to_polars()
+                .drop("sample")
+            )
+            with PixelFileWriter(out_path, exits_ok=True) as writer:
+                writer.write_edgelist(edges_sub)
+                writer.write_adata(adata)
+                writer.write_proximity(precomputed)
+                writer.write_metadata(meta)
+            sample_paths.append(out_path)
+
+        multi_ds = PNAPixelDataset.from_pxl_files(sample_paths)
+
+        # 1. Unfiltered with add_marker_counts=True must not crash and must attach
+        #    sample-specific counts to each (sample, component).
+        unfiltered = multi_ds.proximity(
+            calculate_from_edgelist=True, add_marker_counts=True
+        ).to_df()
+        row_a = unfiltered[
+            (unfiltered["sample"] == "sample_a")
+            & (unfiltered["marker_1"] == m_a)
+            & (unfiltered["marker_2"] == m_a)
+        ]
+        row_b = unfiltered[
+            (unfiltered["sample"] == "sample_b")
+            & (unfiltered["marker_1"] == m_a)
+            & (unfiltered["marker_2"] == m_a)
+        ]
+        assert (row_a["marker_1_count"] == 100).all()
+        assert (row_b["marker_1_count"] == 2).all()
+
+        # 2. Pushdown with min_marker_count=20 must keep m_a only in sample_a
+        #    and m_b only in sample_b, matching post-hoc filter_proximity_scores.
+        expected_filtered = _sort_by_key(
+            filter_proximity_scores(
+                unfiltered,
+                background_threshold_count=20,
+                background_threshold_pct=0.1,
+            )
+        )
+        assert not expected_filtered.empty
+        sa_markers = set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_a", "marker_1"]
+        ) | set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_a", "marker_2"]
+        )
+        sb_markers = set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_b", "marker_1"]
+        ) | set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_b", "marker_2"]
+        )
+        assert m_a in sa_markers and m_b not in sa_markers
+        assert m_b in sb_markers and m_a not in sb_markers
+
+        count_cols = [
+            "marker_1_count",
+            "marker_1_freq",
+            "marker_2_count",
+            "marker_2_freq",
+            "min_count",
+        ]
+        for calc_from_edges in (True, False):
+            prox = multi_ds.proximity(
+                calculate_from_edgelist=calc_from_edges,
+                min_marker_count=20,
+                background_threshold_pct=0.1,
+            )
+            pushed = _sort_by_key(prox.to_df())
+            assert len(prox) == len(pushed)
+            assert_frame_equal(
+                pushed[_KEY_COLS + _SCORE_COLS + count_cols],
+                expected_filtered[_KEY_COLS + _SCORE_COLS + count_cols],
+                rtol=1e-12,
+                atol=1e-12,
+            )
+
+        # 3. Tensor path must isolate passing_markers by (sample, component) and
+        #    support obs-based summarize even with duplicate component IDs in obs.index.
+        prox_edges = multi_ds.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=20,
+            background_threshold_pct=0.1,
+        )
+        tensor = prox_edges.to_tensor(
+            metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+        )
+        assert_frame_equal(
+            _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
+            expected_filtered[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+        obs = multi_ds.adata(add_clr_transform=False, add_log1p_transform=False).obs
+        obs = obs.copy()
+        obs["cell_type"] = np.where(obs["sample"] == "sample_a", "T", "B")
+        actual_ct = tensor.summarize("log2_ratio", group_vars="cell_type", obs=obs)
+        expected_tabular = expected_filtered.copy()
+        expected_tabular["cell_type"] = np.where(
+            expected_tabular["sample"] == "sample_a", "T", "B"
+        )
+        expected_ct = summarize_proximity_scores(
+            expected_tabular, proximity_metric="log2_ratio", group_vars="cell_type"
+        )
+        assert_frame_equal(
+            actual_ct.sort_values(["cell_type", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            expected_ct.sort_values(["cell_type", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
     def test_tensor_empty_and_validation_errors(self, pna_pxl_dataset: PNAPixelDataset):
         """Empty tensor and invalid parameters behave cleanly."""
         empty_tensor = pna_pxl_dataset.proximity(

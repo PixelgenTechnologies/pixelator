@@ -266,12 +266,12 @@ class PNAPixelDataset:
             add_marker_counts: If True, add the marker counts to the proximity data.
             add_logratio: If True, add the logratio to the proximity data.
             calculate_from_edgelist: Calculate from edgelist.
-            min_marker_count: Optional minimum per-cell marker UMI count pushed
-                down before the marker-pair self-join (keeping total edge counts
-                exact).
+            min_marker_count: Optional minimum per-cell marker UMI count
+                required for both markers in a pair, keeping per-cell total
+                edge counts unchanged.
             background_threshold_pct: Optional minimum per-cell marker UMI
-                fraction in ``[0, 1]`` pushed down before the marker-pair
-                self-join (keeping total edge counts exact).
+                fraction in ``[0, 1]`` required for both markers in a pair,
+                keeping per-cell total edge counts unchanged.
 
         Returns:
             The Proximity instance for the dataset.

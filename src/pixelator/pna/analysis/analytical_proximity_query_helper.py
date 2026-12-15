@@ -106,6 +106,7 @@ def jcs_with_analytical_stats(
     markers: str | list[str] | set[str] | None = None,
     min_std: float = DEFAULT_MIN_STD,
     passing_markers_table: str | None = None,
+    passing_markers_has_sample: bool = False,
     add_log2_ratio: bool = False,
 ) -> tuple[str, dict[str, object]]:
     """Construct a SQL query for calculating proximity join counts with analytical statistics.
@@ -125,8 +126,10 @@ def jcs_with_analytical_stats(
         markers: A list of marker names to include in the analysis.
         min_std: Minimum standard deviation used when calculating the z-scores.
         passing_markers_table: Optional name of a DuckDB table/view with
-            `(component, marker)` columns used to filter markers via `SEMI JOIN`
-            before the `M x M` self-join.
+            `(component, marker)` (or `(sample, component, marker)`) columns
+            used to filter markers via `SEMI JOIN` before the `M x M` self-join.
+        passing_markers_has_sample: If True, also match `sample` in the
+            `passing_markers_table` `SEMI JOIN` predicates.
         add_log2_ratio: If True, also compute `log2_ratio` in SQL.
 
     Returns:
@@ -151,15 +154,26 @@ def jcs_with_analytical_stats(
 
     if passing_markers_table is not None:
         quoted_passing = quote_identifier(passing_markers_table)
+        ms_sample_cond = (
+            "ms.sample = pm.sample AND " if passing_markers_has_sample else ""
+        )
+        dp_sample_cond_1 = (
+            "dp.sample = pm1.sample AND " if passing_markers_has_sample else ""
+        )
+        dp_sample_cond_2 = (
+            "dp.sample = pm2.sample AND " if passing_markers_has_sample else ""
+        )
         passing_marker_semi_join = (
             f"SEMI JOIN {quoted_passing} pm "
-            "ON ms.component = pm.component AND ms.marker = pm.marker"
+            f"ON {ms_sample_cond}ms.component = pm.component AND ms.marker = pm.marker"
         )
         observed_passing_semi_joins = (
             f"SEMI JOIN {quoted_passing} pm1 "
-            "ON dp.component = pm1.component AND dp.marker_1 = pm1.marker\n"
+            f"ON {dp_sample_cond_1}dp.component = pm1.component "
+            "AND dp.marker_1 = pm1.marker\n"
             f"            SEMI JOIN {quoted_passing} pm2 "
-            "ON dp.component = pm2.component AND dp.marker_2 = pm2.marker"
+            f"ON {dp_sample_cond_2}dp.component = pm2.component "
+            "AND dp.marker_2 = pm2.marker"
         )
     else:
         passing_marker_semi_join = ""

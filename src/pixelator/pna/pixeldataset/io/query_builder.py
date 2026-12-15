@@ -276,6 +276,7 @@ class QueryBuilder:
         markers: list[str] | None,
         calculate_from_edgelist: bool = False,
         passing_markers_table: str | None = None,
+        passing_markers_has_sample: bool = False,
         add_log2_ratio: bool = False,
     ) -> Query:
         """Build a proximity data query."""
@@ -285,6 +286,7 @@ class QueryBuilder:
                 components=components,
                 markers=markers,
                 passing_markers_table=passing_markers_table,
+                passing_markers_has_sample=passing_markers_has_sample,
                 add_log2_ratio=add_log2_ratio,
             )
         else:
@@ -305,6 +307,12 @@ class QueryBuilder:
 
             if passing_markers_table is not None:
                 quoted_passing = quote_identifier(passing_markers_table)
+                sample_cond_1 = (
+                    "p.sample = pm1.sample AND " if passing_markers_has_sample else ""
+                )
+                sample_cond_2 = (
+                    "p.sample = pm2.sample AND " if passing_markers_has_sample else ""
+                )
                 qualified_comp_where = (
                     f"p.{comp_where}"
                     if comp_where not in {"TRUE", "FALSE"}
@@ -317,9 +325,9 @@ class QueryBuilder:
                 )
                 sql = f"""SELECT p.* FROM proximity p
                         SEMI JOIN {quoted_passing} pm1
-                            ON p.component = pm1.component AND p.marker_1 = pm1.marker
+                            ON {sample_cond_1}p.component = pm1.component AND p.marker_1 = pm1.marker
                         SEMI JOIN {quoted_passing} pm2
-                            ON p.component = pm2.component AND p.marker_2 = pm2.marker
+                            ON {sample_cond_2}p.component = pm2.component AND p.marker_2 = pm2.marker
                         WHERE {qualified_comp_where} AND {qualified_marker_where};
                     """
             else:
@@ -343,6 +351,7 @@ class QueryBuilder:
         markers: list[str] | None,
         calculate_from_edgelist: bool = False,
         passing_markers_table: str | None = None,
+        passing_markers_has_sample: bool = False,
     ) -> Query:
         """Build a proximity count query."""
         if calculate_from_edgelist:
@@ -350,6 +359,7 @@ class QueryBuilder:
                 components,
                 markers,
                 passing_markers_table=passing_markers_table,
+                passing_markers_has_sample=passing_markers_has_sample,
             )
 
         if components is not None and len(components) == 0:
@@ -369,6 +379,12 @@ class QueryBuilder:
 
         if passing_markers_table is not None:
             quoted_passing = quote_identifier(passing_markers_table)
+            sample_cond_1 = (
+                "p.sample = pm1.sample AND " if passing_markers_has_sample else ""
+            )
+            sample_cond_2 = (
+                "p.sample = pm2.sample AND " if passing_markers_has_sample else ""
+            )
             qualified_comp_where = (
                 f"p.{comp_where}" if comp_where not in {"TRUE", "FALSE"} else comp_where
             )
@@ -380,9 +396,9 @@ class QueryBuilder:
             return Query(
                 sql=f"""SELECT COUNT(*) FROM proximity p
                             SEMI JOIN {quoted_passing} pm1
-                                ON p.component = pm1.component AND p.marker_1 = pm1.marker
+                                ON {sample_cond_1}p.component = pm1.component AND p.marker_1 = pm1.marker
                             SEMI JOIN {quoted_passing} pm2
-                                ON p.component = pm2.component AND p.marker_2 = pm2.marker
+                                ON {sample_cond_2}p.component = pm2.component AND p.marker_2 = pm2.marker
                             WHERE {qualified_comp_where} AND {qualified_marker_where};
                     """,
                 params=params,
@@ -401,6 +417,7 @@ class QueryBuilder:
         components: list[str] | None,
         markers: list[str] | None,
         passing_markers_table: str | None = None,
+        passing_markers_has_sample: bool = False,
     ) -> Query:
         if components is not None and len(components) == 0:
             comp_where = "FALSE"
@@ -419,9 +436,12 @@ class QueryBuilder:
 
         if passing_markers_table is not None:
             quoted_passing = quote_identifier(passing_markers_table)
+            sample_cond = (
+                "m.sample = pm.sample AND " if passing_markers_has_sample else ""
+            )
             passing_join = (
                 f"SEMI JOIN {quoted_passing} pm "
-                "ON m.component = pm.component AND m.marker = pm.marker"
+                f"ON {sample_cond}m.component = pm.component AND m.marker = pm.marker"
             )
         else:
             passing_join = ""
@@ -429,15 +449,15 @@ class QueryBuilder:
         query = f"""
         SELECT COALESCE(CAST(SUM(marker_count * (marker_count + 1) / 2) AS BIGINT), 0) AS count
         FROM (
-            SELECT m.component, COUNT(DISTINCT m.marker) AS marker_count
+            SELECT m.sample, m.component, COUNT(DISTINCT m.marker) AS marker_count
             FROM (
-                SELECT component, marker_1 AS marker FROM edgelist WHERE {comp_where}
+                SELECT sample, component, marker_1 AS marker FROM edgelist WHERE {comp_where}
                 UNION
-                SELECT component, marker_2 AS marker FROM edgelist WHERE {comp_where}
+                SELECT sample, component, marker_2 AS marker FROM edgelist WHERE {comp_where}
             ) m
             {passing_join}
             WHERE {marker_where}
-            GROUP BY m.component
+            GROUP BY m.sample, m.component
         )
         """
         return Query(sql=query, params=params)
