@@ -32,8 +32,10 @@ from pixelator.pna.sample_calling.output import (
 from pixelator.pna.sample_calling.pruning import prune_components
 from pixelator.pna.sample_calling.report import (
     create_final_report,
+    create_null_final_report,
     create_null_sample_report,
     create_sample_report,
+    create_sample_reports,
     warn_if_undetermined_has_high_enrichment,
 )
 from pixelator.pna.utils.batching import DEFAULT_BATCH_EDGES
@@ -196,6 +198,8 @@ __all__ = [
     "sample_calling",
     "create_sample_report",
     "create_null_sample_report",
+    "create_null_final_report",
+    "create_sample_reports",
     "create_final_report",
     "warn_if_undetermined_has_high_enrichment",
 ]

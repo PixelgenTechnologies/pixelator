@@ -7,7 +7,6 @@ import logging
 from pathlib import Path
 
 import click
-import polars as pl
 
 from pixelator.common.duckdb_utils import duckdb_memory_limit
 from pixelator.common.utils import (
@@ -24,16 +23,14 @@ from pixelator.pna.pixeldataset import NullPxlFileError
 from pixelator.pna.pixeldataset.io import PxlFile, write_null_pxl
 from pixelator.pna.sample_calling import (
     create_final_report,
+    create_null_final_report,
     create_null_sample_report,
-    create_sample_report,
+    create_sample_reports,
     sample_calling,
     warn_if_undetermined_has_high_enrichment,
 )
 from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
-from pixelator.pna.sample_calling.report import (
-    SampleCallingSampleReport,
-    SampleCallingTotalReport,
-)
+from pixelator.pna.sample_calling.report import SampleCallingSampleReport
 from pixelator.pna.sample_calling.samplesheet import read_samplesheet
 
 logger = logging.getLogger(__name__)
@@ -164,15 +161,9 @@ def sample_calling_cli(
         )
 
         # The undetermined sample is reported whether or not its file is saved.
-        for sample_name in sorted(
-            {*result.output_files, *result.components["sample"].to_list()}
-        ):
-            if sample_name in result.null_reasons:
-                report = create_null_sample_report(
-                    sample_name, result.null_reasons[sample_name]
-                )
-            else:
-                report = create_sample_report(result.components, sample_name)
+        for sample_name, report in create_sample_reports(
+            result.components, result.null_reasons
+        ).items():
             _write_sample_outputs(ctx, sample_calling_output, sample_name, report)
 
         # Create a report with information from all samples (including undetermined)
@@ -185,17 +176,9 @@ def sample_calling_cli(
             sample_calling_output / f"{pool_name}.sample_calling.report.json", indent=4
         )
 
-        undetermined = result.components.filter(
-            pl.col("sample") == undetermined_sample_name
+        warn_if_undetermined_has_high_enrichment(
+            result.components, enrichment_threshold, undetermined_sample_name
         )
-        if not undetermined.is_empty():
-            warn_if_undetermined_has_high_enrichment(
-                undetermined_enrichment_factors=undetermined[
-                    "hash_enrichment_factor"
-                ].to_numpy(),
-                enrichment_threshold=enrichment_threshold,
-                undetermined_sample_name=undetermined_sample_name,
-            )
 
 
 def _pass_through_null_sample_calling(
@@ -226,17 +209,7 @@ def _pass_through_null_sample_calling(
             create_null_sample_report(sample_name, null_reason),
         )
 
-    total_report = SampleCallingTotalReport(
-        sample_id="all",
-        product_id="single-cell-pna",
-        number_of_components=0,
-        percentage_of_components_successfully_called=0.0,
-        hash_enrichment_factors_per_sample={},
-        input_reads=0,
-        output_reads=0,
-        status="failed",
-        null_reason=null_reason,
-    )
+    total_report = create_null_final_report(null_reason)
     total_report.write_json_file(
         sample_calling_output / f"{pool_name}.sample_calling.report.json",
         indent=4,
