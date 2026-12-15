@@ -17,6 +17,8 @@ def read_samplesheet(
 
     Every check on the samplesheet happens here, so a bad samplesheet fails
     before anything is written, whether or not the input pxl file is null.
+    Only the columns are checked on the whole samplesheet: the other checks
+    cover the rows of ``pool_name``, and rows of other pools are not checked.
 
     Args:
         path: Path to a CSV file with the columns ``pool``, ``sample`` and
@@ -37,12 +39,12 @@ def read_samplesheet(
             reserved, the pool has no rows, a sample has more than one
             ``hash_index``, or a ``hash_index`` belongs to more than one sample.
     """
-    samplesheet = pl.read_csv(
-        path, schema_overrides={"pool": pl.String, "sample": pl.String}
-    )
+    # Every column is read as text, so no dtype depends on schema inference.
+    samplesheet = pl.read_csv(path, infer_schema=False)
     _check_columns(samplesheet)
-    _check_hash_index(samplesheet["hash_index"])
-    _check_sample_names(samplesheet["sample"].to_list(), undetermined_sample_name)
+    samplesheet = samplesheet.with_columns(
+        pl.col("hash_index").cast(pl.Int64, strict=False)
+    )
 
     # Resequenced samples repeat their row with another file path, so rows are
     # compared on the columns that matter here.
@@ -57,6 +59,8 @@ def read_samplesheet(
             "Please make sure that the pool column in the samplesheet matches the pool name "
             "derived from the input file."
         )
+    _check_hash_index(pool_rows["hash_index"])
+    _check_sample_names(pool_rows["sample"], undetermined_sample_name)
     for column in ("sample", "hash_index"):
         repeated = pool_rows.filter(pl.col(column).is_duplicated())[column]
         if not repeated.is_empty():
@@ -69,34 +73,28 @@ def read_samplesheet(
     return pool_rows
 
 
+_COLUMN_HINTS = {
+    "hash_index": "Add a column with that exact name and put one number per row (1, 2, 3, ...) "
+    "so each row matches the numeric suffix on hashing antibody names in your panel "
+    "(for example names ending in -1, -2).",
+    "pool": "Add a column named exactly 'pool' and fill it with the pool identifier for each row; "
+    "those values must include the pool name used for your run (the same pool you pass "
+    "or that is inferred from the input file).",
+    "sample": "Add a column named exactly 'sample' and put the sample name for each row there.",
+}
+
+
 def _check_columns(samplesheet: pl.DataFrame) -> None:
-    if "hash_index" not in samplesheet.columns:
-        raise ValueError(
-            "The samplesheet is missing the 'hash_index' column. "
-            "Add a column with that exact name and put one number per row (1, 2, 3, ...) "
-            "so each row matches the numeric suffix on hashing antibody names in your panel "
-            "(for example names ending in -1, -2)."
-        )
-    if "pool" not in samplesheet.columns:
-        raise ValueError(
-            "The samplesheet is missing the 'pool' column. "
-            "Add a column named exactly 'pool' and fill it with the pool identifier for each row; "
-            "those values must include the pool name used for your run (the same pool you pass "
-            "or that is inferred from the input file)."
-        )
-    if "sample" not in samplesheet.columns:
-        raise ValueError(
-            "The samplesheet is missing the 'sample' column. "
-            "Add a column named exactly 'sample' and put the sample name for each row there."
-        )
+    for column, hint in _COLUMN_HINTS.items():
+        if column not in samplesheet.columns:
+            raise ValueError(
+                f"The samplesheet is missing the '{column}' column. {hint}"
+            )
 
 
 def _check_hash_index(hash_index: pl.Series) -> None:
-    if not (
-        hash_index.dtype.is_integer()
-        and hash_index.null_count() == 0
-        and bool((hash_index > 0).all())
-    ):
+    # Values that could not be parsed as integers are null here.
+    if hash_index.null_count() > 0 or not bool((hash_index > 0).all()):
         raise ValueError(
             "The 'hash_index' column must hold a positive whole number (1, 2, 3, etc, "
             "not decimals, text or empty cells) on every row. Fix your spreadsheet or CSV "
@@ -104,11 +102,11 @@ def _check_hash_index(hash_index: pl.Series) -> None:
         )
 
 
-def _check_sample_names(sample_names: list, undetermined_sample_name: str) -> None:
+def _check_sample_names(sample_names: pl.Series, undetermined_sample_name: str) -> None:
     for sample_name in sample_names:
         validate_output_name(sample_name, kind="samplesheet sample name")
     for reserved in ("undetermined", undetermined_sample_name):
-        if reserved in sample_names:
+        if bool(sample_names.is_in([reserved]).any()):
             raise ValueError(
                 f"The sample '{reserved}' is not allowed in the samplesheet as it "
                 "is reserved for undetermined components. Please edit your "
