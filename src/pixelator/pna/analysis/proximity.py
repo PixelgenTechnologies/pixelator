@@ -103,7 +103,7 @@ def jcs_with_analytical_stats_from_edgelist(
     sql, params = jcs_with_analytical_stats(min_std=min_std)
     with connect_duckdb() as connection:
         connection.register("edgelist", edgelist.to_arrow())
-        results = connection.execute(sql, parameters=params).pl()
+        results = connection.sql(sql, params=params).pl()
 
     results = (
         add_join_count_p(results)

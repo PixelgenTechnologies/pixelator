@@ -396,15 +396,11 @@ class PixelDataViewerSession:
 
     def execute_lazy(self, query: Query) -> pl.LazyFrame:
         """Execute a query and return a Polars LazyFrame."""
-        return (
-            self.get_connection()
-            .execute(query.sql, parameters=query.params)
-            .pl(lazy=True)
-        )
+        return self.get_connection().sql(query.sql, params=query.params).pl(lazy=True)
 
     def execute_eager(self, query: Query) -> pl.DataFrame:
         """Execute a query and return a Polars DataFrame."""
-        return self.get_connection().execute(query.sql, parameters=query.params).pl()
+        return self.get_connection().sql(query.sql, params=query.params).pl()
 
     def execute_scalar(self, query: Query) -> int:
         """Execute a scalar query and return first value."""
@@ -417,4 +413,4 @@ class PixelDataViewerSession:
     def execute_arrow_reader(self, query: Query, batch_size: int):
         """Execute a query and return Arrow reader."""
         result = self.get_connection().sql(query.sql, params=query.params)
-        return result.fetch_arrow_reader(batch_size=batch_size)
+        return result.to_arrow_reader(batch_size=batch_size)

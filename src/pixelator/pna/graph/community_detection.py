@@ -292,12 +292,14 @@ def refine_component(
         the discarded components after refinement.
     """
     with connect_duckdb(config=duckdb_config) as con:
-        edgelist = con.execute(
+        edgelist = con.sql(
             """
             SELECT *
             FROM read_parquet($partition, hive_partitioning = true)
             """,
-            {"partition": f"{str(component_edgelists_path)}/component={component_id}"},
+            params={
+                "partition": f"{str(component_edgelists_path)}/component={component_id}"
+            },
         ).pl()
         _, leiden_communities = leiden(
             edgelist.select(pl.col("umi1").cast(pl.Utf8), pl.col("umi2").cast(pl.Utf8))
@@ -379,7 +381,7 @@ def get_component_sizes(
             format.
     """
     with connect_duckdb() as con:
-        component_sizes = con.execute(
+        component_sizes = con.sql(
             """
             SELECT component, COUNT(DISTINCT umi1) + COUNT(DISTINCT umi2) AS n_umi
             FROM read_parquet(
@@ -389,7 +391,7 @@ def get_component_sizes(
             )
             GROUP BY component
             """,
-            {"edgelists": str(component_edgelists_path)},
+            params={"edgelists": str(component_edgelists_path)},
         ).pl()
     return component_sizes
 
