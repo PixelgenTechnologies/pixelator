@@ -3,37 +3,30 @@
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
-import duckdb
 import networkx as nx
 import numpy as np
 import polars as pl
 import pytest
 
 from pixelator.pna.sample_calling.calling import call_samples
-from pixelator.pna.sample_calling.hash_antibodies import HashedAntibodyMapping
 from pixelator.pna.sample_calling.pruning import FINAL_EDGELIST_VIEW, prune_components
-from tests.pna.sample_calling.pruning_data import PRUNING_EDGES, PRUNING_MAPPING
+from tests.pna.sample_calling.edgelist_data import edgelist_connection
+from tests.pna.sample_calling.pruning_data import (
+    PRUNED_EDGES,
+    PRUNING_EDGES,
+    PRUNING_MAPPING,
+)
 
 
-def _connection(rows: list[tuple]) -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute(
-        "CREATE TABLE edgelist (umi1 UBIGINT, umi2 UBIGINT, marker_1 VARCHAR, "
-        "marker_2 VARCHAR, component VARCHAR)"
-    )
-    con.executemany("INSERT INTO edgelist VALUES (?, ?, ?, ?, ?)", rows)
-    return con
-
-
-def _prune(rows, mapping, tmp_path, batch_edges=1000, threshold=1.5):
-    con = _connection(rows)
-    call_samples(con, mapping, threshold)
+def _prune(rows, tmp_path, batch_edges=1000, threshold=1.5):
+    con = edgelist_connection(rows)
+    calls = call_samples(con, PRUNING_MAPPING, threshold)
     stats = prune_components(con, tmp_path, "undetermined", batch_edges)
     final = con.execute(
         f"SELECT umi1, umi2, marker_1, marker_2, component FROM {FINAL_EDGELIST_VIEW} "
         "ORDER BY ALL"
     ).fetchall()
-    return final, stats
+    return final, stats, calls
 
 
 @pytest.mark.parametrize("batch_edges", [1, 3, 1000])
@@ -41,14 +34,9 @@ def test_prune_components_removes_incompatible_stranded_and_orphaned(
     tmp_path, batch_edges
 ):
     """The hand-worked pool loses exactly the expected edges, whatever the batch size."""
-    final, stats = _prune(PRUNING_EDGES, PRUNING_MAPPING, tmp_path, batch_edges)
+    final, stats, _ = _prune(PRUNING_EDGES, tmp_path, batch_edges)
 
-    expected = sorted(
-        row
-        for row in PRUNING_EDGES
-        if row[4] != "c1" or (row[1] == 101 and row[2] != "H-2")
-    )
-    assert final == expected
+    assert final == sorted(PRUNED_EDGES)
     assert stats.to_dicts() == [
         {
             "component": "c1",
@@ -67,10 +55,7 @@ def test_prune_components_drops_a_component_without_edges_left(tmp_path):
         (40, 400, "H-1", "H-2", "c2"),
         (41, 400, "H-1", "H-2", "c2"),
     ]
-    mapping = HashedAntibodyMapping(
-        {"A": ["H-1"], "B": ["H-2"]}, all_hashing_antibodies=["H-1", "H-2"]
-    )
-    final, stats = _prune(rows, mapping, tmp_path, threshold=1.0)
+    final, stats, _ = _prune(rows, tmp_path, threshold=1.0)
     assert {row[4] for row in final} == {"c1"}
     assert stats.filter(pl.col("component") == "c2").row(0, named=True) == {
         "component": "c2",
@@ -90,14 +75,11 @@ def test_prune_components_keeps_one_of_two_equal_pieces(tmp_path):
         (4, 102, "H-1", "X", "c1"),
         (5, 102, "H-1", "X", "c1"),
     ]
-    mapping = HashedAntibodyMapping(
-        {"A": ["H-1"], "B": ["H-2"]}, all_hashing_antibodies=["H-1", "H-2"]
-    )
-    results = {
-        tuple(_prune(rows, mapping, tmp_path / str(i))[0])
-        for i in range(3)
-        if (tmp_path / str(i)).mkdir() is None
-    }
+    results = set()
+    for i in range(3):
+        work_dir = tmp_path / str(i)
+        work_dir.mkdir()
+        results.add(tuple(_prune(rows, work_dir)[0]))
     assert len(results) == 1
     (final,) = results
     assert {row[1] for row in final} in ({101}, {102})
@@ -132,18 +114,8 @@ def test_prune_components_matches_networkx(tmp_path):
         largest = max(pieces, key=lambda piece: (len(piece), -min(piece)))
         rows += [r for r in component if r[0] in largest]
     rows = sorted(rows)
-    mapping = HashedAntibodyMapping(
-        {"A": ["H-1"], "B": ["H-2"]}, all_hashing_antibodies=["H-1", "H-2"]
-    )
-    con = _connection(rows)
-    calls = dict(
-        call_samples(con, mapping, 1.5).select("component", "called_sample").rows()
-    )
-    prune_components(con, tmp_path, "undetermined", batch_edges=50)
-    final = con.execute(
-        f"SELECT umi1, umi2, marker_1, marker_2, component FROM {FINAL_EDGELIST_VIEW} "
-        "ORDER BY ALL"
-    ).fetchall()
+    final, _, calls = _prune(rows, tmp_path, batch_edges=50)
+    calls = dict(calls.select("component", "called_sample").rows())
     incompatible = {"A": "H-2", "B": "H-1", "undetermined": None}
 
     expected = []
@@ -162,3 +134,11 @@ def test_prune_components_matches_networkx(tmp_path):
     assert len(tied) < 5
     assert set(calls.values()) == {"A", "B", "undetermined"}
     assert [r for r in final if r[4] not in tied] == sorted(expected)
+
+
+def test_prune_components_without_incompatible_umis_keeps_every_edge(tmp_path):
+    """A pool with no incompatible UMIs has nothing to search and nothing removed."""
+    rows = [(1, 101, "H-1", "X", "c1"), (2, 101, "H-1", "X", "c1")]
+    final, stats, _ = _prune(rows, tmp_path)
+    assert final == rows
+    assert stats.is_empty()

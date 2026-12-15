@@ -41,3 +41,17 @@ PRUNING_EDGES = [
     (31, 301, "H-1", "X", "c3"),
     (32, 301, "H-2", "X", "c3"),
 ]
+
+# The edges left after pruning: the five c1 edges around umi2 101 without
+# UMI 7, and every edge of c2 and c3.
+PRUNED_EDGES = [
+    (1, 101, "H-1", "X", "c1"),
+    (2, 101, "H-1", "X", "c1"),
+    (3, 101, "H-1", "X", "c1"),
+    (5, 101, "H-1", "X", "c1"),
+    (6, 101, "X", "X", "c1"),
+    (21, 201, "H-1", "X", "c2"),
+    (22, 201, "H-1", "Y", "c2"),
+    (31, 301, "H-1", "X", "c3"),
+    (32, 301, "H-2", "X", "c3"),
+]
