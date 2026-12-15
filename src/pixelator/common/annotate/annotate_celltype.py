@@ -56,10 +56,10 @@ def annotate_cells(
 ) -> AnnData:
     """Annotate cell types transferring labels from a reference to a query.
 
-    Transfers cell type annotations from an annotated reference `AnnData` to a
-    query dataset using either two-stage feature-weighted non-negative least
-    squares (``"nnls"``, default; ``"nmf"`` is an alias) or PCA + KNN label
-    transfer (``"scanpy"``). For each column in ``reference_groups``, a
+    Transfers cell type annotations from an annotated reference
+    :class:`~anndata.AnnData` to a query dataset using either two-stage
+    feature-weighted non-negative least squares (``"nnls"``, default; ``"nmf"``
+    is an alias) or PCA + KNN label transfer (``"scanpy"``). For each column in ``reference_groups``, a
     predicted label column ``<group>`` and a per-cell confidence column
     ``<group>_score`` (in ``[0, 1]``) are added to ``.obs`` on a copy of the
     input query containing all original features and counts.
@@ -112,39 +112,37 @@ def annotate_cells(
     classifier using the L1 metric.
 
     Args:
-        query (AnnData | pd.DataFrame): The unannotated target dataset.
-        reference (AnnData | None): The annotated reference dataset. If None,
-            loads the bundled PBMC reference.
-        summarize_by_column (str | None): If provided, summarizes annotations to
-            the most common label per cluster/factor in this column, adding
+        query: The unannotated target dataset.
+        reference: The annotated reference dataset. If None, loads the bundled
+            PBMC reference.
+        summarize_by_column: If provided, summarizes annotations to the most
+            common label per cluster/factor in this column, adding
             ``<group>_summary`` columns to ``.obs``.
-        reference_groups (List[str]): The columns in ``reference.obs``
-            containing the ground truth labels.
-        normalization_method (Literal["CLR", "LogNormalize"]): Normalization
-            method applied prior to annotation when ``skip_normalization=False``.
-            Defaults to ``"CLR"``.
-        method (Literal["nnls", "nmf", "scanpy"]): Either ``"nnls"`` (two-stage
-            F-weighted NNLS; ``"nmf"`` is an alias) or ``"scanpy"`` (PCA + KNN).
-        min_prediction_score (float): Cells with prediction scores below this
-            value (when ``> 0``) are labeled ``"Unknown"``.
-        predict_doublets (bool): If True and ``method`` is ``"nnls"``/``"nmf"``,
+        reference_groups: The columns in ``reference.obs`` containing the
+            ground truth labels.
+        normalization_method: Normalization method applied prior to annotation
+            when ``skip_normalization=False``. Defaults to ``"CLR"``.
+        method: Either ``"nnls"`` (two-stage F-weighted NNLS; ``"nmf"`` is an
+            alias) or ``"scanpy"`` (PCA + KNN).
+        min_prediction_score: Cells with prediction scores below this value
+            (when ``> 0``) are labeled ``"Unknown"``.
+        predict_doublets: If True and ``method`` is ``"nnls"``/``"nmf"``,
             compute heterotypic doublet scores and candidate pairs using the
             first group in ``reference_groups``, adding ``doublet_score`` and
             ``doublet_pair`` columns to ``.obs``.
-        min_doublet_score (float): Minimum doublet score required to report a
-            candidate pair in ``doublet_pair``.
-        min_cells_per_celltype (int | None): Minimum number of cells required in
-            the reference data per cell type for annotation. Defaults to 5 for
+        min_doublet_score: Minimum doublet score required to report a candidate
+            pair in ``doublet_pair``.
+        min_cells_per_celltype: Minimum number of cells required in the
+            reference data per cell type for annotation. Defaults to 5 for
             ``"nnls"``/``"nmf"``.
-        n_cells_per_group (int | None): Maximum number of cells to sample per
-            group for annotation. Defaults to 500 for ``"nnls"``/``"nmf"``.
-        skip_normalization (bool): If True, skips normalization prior to
-            annotation.
-        nmf_seed (int): Random seed for reproducibility in NNLS/NMF method.
+        n_cells_per_group: Maximum number of cells to sample per group for
+            annotation. Defaults to 500 for ``"nnls"``/``"nmf"``.
+        skip_normalization: If True, skips normalization prior to annotation.
+        nmf_seed: Random seed for reproducibility in NNLS/NMF method.
 
     Returns:
-        AnnData: A copy of the query object with added ``<group>``,
-        ``<group>_score``, and optional summary/doublet columns in ``.obs``.
+        A copy of the query object with added ``<group>``, ``<group>_score``,
+        and optional summary/doublet columns in ``.obs``.
 
     """
     if reference is None:
