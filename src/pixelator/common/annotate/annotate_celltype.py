@@ -72,7 +72,7 @@ def annotate_cells(
     nmf_seed (int): Random seed for reproducibility in NNLS/NMF method.
 
     Returns:
-    AnnData: A copy of the query object subsetted to shared features with added `<group>`, `<group>_score`, and optional summary/doublet columns in `.obs`.
+    AnnData: A copy of the query object with added `<group>`, `<group>_score`, and optional summary/doublet columns in `.obs`.
 
     """
     if reference is None:
@@ -121,6 +121,7 @@ def annotate_cells(
 
     logger.debug(f"Found {len(shared_features)} overlapping features.")
 
+    query_out = query.copy()
     query_tmp = query.copy()
     ref_tmp = reference.copy()
 
@@ -155,7 +156,7 @@ def annotate_cells(
                 logger.warning(
                     "n_cells_per_group is not applicable for 'scanpy' method and will be ignored."
                 )
-            query = _scanpy_annotation(
+            annotated = _scanpy_annotation(
                 query=query_tmp,
                 reference=ref_tmp,
                 groups=reference_groups,
@@ -166,7 +167,7 @@ def annotate_cells(
                 n_cells_per_group = 500
             if min_cells_per_celltype is None:
                 min_cells_per_celltype = 5
-            query = _nnls_annotation(
+            annotated = _nnls_annotation(
                 query=query_tmp,
                 reference=ref_tmp,
                 groups=reference_groups,
@@ -178,13 +179,21 @@ def annotate_cells(
                 seed=nmf_seed,
             )
 
+    cols_to_copy = [
+        *reference_groups,
+        *(f"{group}_score" for group in reference_groups),
+        *(["doublet_score", "doublet_pair"] if predict_doublets else []),
+    ]
+    for col in cols_to_copy:
+        query_out.obs[col] = annotated.obs[col]
+
     if summarize_by_column is not None:
-        if summarize_by_column not in query.obs.columns:
+        if summarize_by_column not in query_out.obs.columns:
             raise KeyError(f"Column '{summarize_by_column}' not found in query.obs")
 
         for ref_group in reference_groups:
             summary_df = (
-                query.obs.groupby([summarize_by_column, ref_group], observed=False)
+                query_out.obs.groupby([summarize_by_column, ref_group], observed=False)
                 .size()
                 .reset_index(name="n")
             )
@@ -196,11 +205,11 @@ def annotate_cells(
                 zip(summary_df[summarize_by_column], summary_df[ref_group])
             )
             summary_col_name = f"{ref_group}_summary"
-            query.obs[summary_col_name] = query.obs[summarize_by_column].map(
+            query_out.obs[summary_col_name] = query_out.obs[summarize_by_column].map(
                 mapping_dict
             )
 
-    return query
+    return query_out
 
 
 def _apply_clr(adata: AnnData) -> np.ndarray:
