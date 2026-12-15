@@ -99,7 +99,15 @@ class HashedAntibodyMapping:
             samplesheet: The rows of one pool, with the columns ``sample`` and
                 ``hash_index``, as returned by ``read_samplesheet``.
             all_hashing_antibodies: Full list/set of hashing antibodies (e.g. from panel).
+
+        Raises:
+            ValueError: If ``all_hashing_antibodies`` is empty, or as for ``__init__``.
         """
+        if not all_hashing_antibodies:
+            raise ValueError(
+                "Sample calling requires hashing markers on the panel. "
+                "No marker is flagged in the sample_hashing column."
+            )
         sample_by_index = {
             str(hash_index): str(sample)
             for sample, hash_index in samplesheet.select(
