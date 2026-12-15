@@ -56,23 +56,95 @@ def annotate_cells(
 ) -> AnnData:
     """Annotate cell types transferring labels from a reference to a query.
 
+    Transfers cell type annotations from an annotated reference `AnnData` to a
+    query dataset using either two-stage feature-weighted non-negative least
+    squares (``"nnls"``, default; ``"nmf"`` is an alias) or PCA + KNN label
+    transfer (``"scanpy"``). For each column in ``reference_groups``, a
+    predicted label column ``<group>`` and a per-cell confidence column
+    ``<group>_score`` (in ``[0, 1]``) are added to ``.obs`` on a copy of the
+    input query containing all original features and counts.
+
+    When ``skip_normalization=False``, both ``query`` and ``reference`` are
+    normalized across all features before subsetting to shared markers:
+
+    - ``"CLR"`` (default): Non-negative per-cell centered log-ratio
+      transformation (:func:`pixelator.common.statistics.clr_transformation`
+      with ``axis=1, non_negative=True``), matching Seurat's
+      ``NormalizeData(..., normalization.method = "CLR", margin = 2)``.
+    - ``"LogNormalize"``: Library-size normalization to ``1e4`` followed by
+      ``log1p``.
+
+    With ``method="nnls"`` (or ``"nmf"``), annotation proceeds in two stages:
+
+    1. **Reference profile construction**: Up to ``n_cells_per_group`` cells
+       per group are sampled from ``reference`` (groups with fewer than
+       ``min_cells_per_celltype`` cells are excluded). Large groups (at least
+       24 cells) are split into up to 3 k-means sub-clusters (merging clusters
+       with fewer than 5 cells) so heterogeneous lineages are represented by
+       their constituent modes. Sub-group centroids are estimated using a 15%
+       trimmed mean, and markers are weighted by global root-F ratios
+       (``sqrt(between_var / (within_var + 0.05))``, capped at the 95th
+       percentile) before L2-normalizing each column of ``W``.
+    2. **Stage 1 projection & Stage 2 fine-tuning**: Query profiles scaled by
+       the global feature weights are projected onto ``W`` using L1-regularized
+       NNLS (``L1 = 0.05``) via coordinate descent. Cells with negligible total
+       projection (``< 1e-2``) are labeled ``"Unknown"`` with score ``0.0``.
+       For remaining cells, projections are summed by parent group to obtain
+       Stage 1 proportions ``prop``, and the top-2 candidate parent groups (if
+       the runner-up has at least 25% of the top Stage 1 score) are compared
+       using local root-F feature weights (capped at the 90th percentile) and
+       a weighted dot product.
+    3. **Prediction score**: Each cell's ``<group>_score`` combines its top
+       Stage 1 proportion with its non-negative Pearson correlation ``r_fit``
+       to the winning sub-centroid (``max(prop) * max(0, r_fit)``). Cells
+       scoring below ``min_prediction_score`` (when ``> 0``) are labeled
+       ``"Unknown"``.
+    4. **Doublet scoring** (optional, ``predict_doublets=True``): Evaluates
+       heterotypic doublets on the first group in ``reference_groups`` by
+       combining the weighted 1-centroid vs. 2-centroid ``R^2`` improvement
+       between the top-2 parent sub-centroids with co-expression of up to 6
+       mutually exclusive markers per candidate, adding ``doublet_score`` and
+       ``doublet_pair`` (set to ``None`` below ``min_doublet_score``).
+
+    With ``method="scanpy"``, PCA is fit on ``reference``, ``query`` is
+    projected into the reference PCA space (centered by the reference mean),
+    and labels are transferred with a distance-weighted 30-nearest-neighbor
+    classifier using the L1 metric.
+
     Args:
-    query (AnnData | pd.DataFrame): The unannotated target dataset.
-    reference (AnnData | None): The annotated reference dataset. If None, loads the bundled PBMC reference.
-    summarize_by_column (str | None): If provided, summarizes annotations to the most common label per cluster/factor in this column.
-    reference_groups (List[str]): The columns in `reference.obs` containing the ground truth labels.
-    normalization_method (Literal["CLR", "LogNormalize"]): Normalization method applied prior to annotation when `skip_normalization=False`. Defaults to "CLR".
-    method (Literal["nnls", "nmf", "scanpy"]): Either 'nnls' (two-stage F-weighted NNLS; 'nmf' is an alias) or 'scanpy' (PCA + KNN).
-    min_prediction_score (float): Cells with prediction scores below this are labeled "Unknown".
-    predict_doublets (bool): If True and `method` is 'nnls'/'nmf', compute heterotypic doublet scores and candidate pairs using the first group in `reference_groups`, adding `doublet_score` and `doublet_pair` columns to `.obs`.
-    min_doublet_score (float): Minimum doublet score required to report a candidate pair in `doublet_pair`.
-    min_cells_per_celltype (int | None): Minimum number of cells required in the reference data per cell type for annotation. Defaults to 5 for 'nnls'/'nmf'.
-    n_cells_per_group (int | None): Maximum number of cells to sample per group for annotation. Defaults to 500 for 'nnls'/'nmf'.
-    skip_normalization (bool): If True, skips normalization prior to annotation.
-    nmf_seed (int): Random seed for reproducibility in NNLS/NMF method.
+        query (AnnData | pd.DataFrame): The unannotated target dataset.
+        reference (AnnData | None): The annotated reference dataset. If None,
+            loads the bundled PBMC reference.
+        summarize_by_column (str | None): If provided, summarizes annotations to
+            the most common label per cluster/factor in this column, adding
+            ``<group>_summary`` columns to ``.obs``.
+        reference_groups (List[str]): The columns in ``reference.obs``
+            containing the ground truth labels.
+        normalization_method (Literal["CLR", "LogNormalize"]): Normalization
+            method applied prior to annotation when ``skip_normalization=False``.
+            Defaults to ``"CLR"``.
+        method (Literal["nnls", "nmf", "scanpy"]): Either ``"nnls"`` (two-stage
+            F-weighted NNLS; ``"nmf"`` is an alias) or ``"scanpy"`` (PCA + KNN).
+        min_prediction_score (float): Cells with prediction scores below this
+            value (when ``> 0``) are labeled ``"Unknown"``.
+        predict_doublets (bool): If True and ``method`` is ``"nnls"``/``"nmf"``,
+            compute heterotypic doublet scores and candidate pairs using the
+            first group in ``reference_groups``, adding ``doublet_score`` and
+            ``doublet_pair`` columns to ``.obs``.
+        min_doublet_score (float): Minimum doublet score required to report a
+            candidate pair in ``doublet_pair``.
+        min_cells_per_celltype (int | None): Minimum number of cells required in
+            the reference data per cell type for annotation. Defaults to 5 for
+            ``"nnls"``/``"nmf"``.
+        n_cells_per_group (int | None): Maximum number of cells to sample per
+            group for annotation. Defaults to 500 for ``"nnls"``/``"nmf"``.
+        skip_normalization (bool): If True, skips normalization prior to
+            annotation.
+        nmf_seed (int): Random seed for reproducibility in NNLS/NMF method.
 
     Returns:
-    AnnData: A copy of the query object with added `<group>`, `<group>_score`, and optional summary/doublet columns in `.obs`.
+        AnnData: A copy of the query object with added ``<group>``,
+        ``<group>_score``, and optional summary/doublet columns in ``.obs``.
 
     """
     if reference is None:
