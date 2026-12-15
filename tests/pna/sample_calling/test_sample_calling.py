@@ -127,8 +127,8 @@ def test_call_samples_matches_the_count_matrix(
     calls = _call_synthetic(synthetic_hashed_pxl, synthetic_hashing_mapping, 1.5)
     per_sample = pd.DataFrame(
         {
-            sample: counts[antibodies].sum(axis=1)
-            for sample, antibodies in synthetic_hashing_mapping.items()
+            sample: counts[list(antibodies)].sum(axis=1)
+            for sample, antibodies in synthetic_hashing_mapping.antibodies_by_sample.items()
         }
         | {
             "undetermined": counts[
@@ -294,7 +294,7 @@ def test_sample_calling(synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_pat
             assert dehashed_counts.shape[0] == N_UNDETERMINED
             continue
         assert dehashed_counts.shape[0] == N_PER_INDEX
-        for ab in hashed_antibodies[sample_name]:
+        for ab in hashed_antibodies.antibodies_by_sample[sample_name]:
             base_name = collapsed_hashing_marker_id(ab)
             assert all(
                 original_counts.loc[
@@ -750,7 +750,7 @@ def test_sample_calling_writes_a_null_file_for_a_sample_without_components(
 ):
     """A sample of the samplesheet that no component was called as gets a null pxl."""
     mapping = HashedAntibodyMapping(
-        {**dict(synthetic_hashing_mapping.items()), "Empty": []},
+        {**dict(synthetic_hashing_mapping.antibodies_by_sample), "Empty": []},
         all_hashing_antibodies=sorted(synthetic_hashing_mapping.hashing_antibodies),
     )
     result = sample_calling(

@@ -111,7 +111,7 @@ def sample_calling(
         ValueError: If a sample name or ``undetermined_sample_name`` is not a
             plain file name (see ``validate_output_name``).
     """
-    for name in [*hashing_antibody_mapping.keys(), undetermined_sample_name]:
+    for name in [*hashing_antibody_mapping.samples, undetermined_sample_name]:
         validate_output_name(name)
 
     # The pool's edges go through this directory, so it lives where DuckDB spills.
@@ -171,7 +171,7 @@ def sample_calling(
             )
 
         null_reasons = {}
-        for sample in hashing_antibody_mapping.keys():
+        for sample in hashing_antibody_mapping.samples:
             if sample in output_files:
                 continue
             null_reasons[sample] = (
