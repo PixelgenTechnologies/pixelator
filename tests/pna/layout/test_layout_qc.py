@@ -119,9 +119,12 @@ def test_summarize_and_filter_layout_qc_with_provided_layouts(
         "passed",
     ]
     assert set(qc["component"]) == set(components)
-    assert qc["component"].tolist() == dataset.adata(
-        add_clr_transform=False, add_log1p_transform=False
-    ).obs.index.tolist()
+    assert (
+        qc["component"].tolist()
+        == dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        ).obs.index.tolist()
+    )
     assert (qc["layout"] == "spectral_3d").all()
     assert qc["average_degree"].notna().all()
 
