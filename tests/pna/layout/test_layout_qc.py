@@ -92,6 +92,25 @@ def test_layout_passes_qc_respects_optional_shape_thresholds():
     )
 
 
+def test_compute_layout_qc_ignores_all_missing_z_column():
+    """All-missing ``z`` columns are dropped so 2D layouts still QC cleanly."""
+    g = _graph_from_networkx(nx.complete_graph(20))
+    rng = np.random.default_rng(3)
+    coords = pd.DataFrame(
+        {
+            "x": rng.normal(size=20),
+            "y": rng.normal(size=20),
+            "z": np.full(20, np.nan),
+        }
+    )
+    metrics = compute_layout_qc(g, coords)
+
+    assert np.isfinite(metrics["average_degree"])
+    assert np.isfinite(metrics["elongation"])
+    assert np.isnan(metrics["flatness"])
+    assert layout_passes_qc(metrics, coords)
+
+
 def test_summarize_and_filter_layout_qc_with_provided_layouts(
     synthetic_analysis_pxl_dataset: PNAPixelDataset,
 ):

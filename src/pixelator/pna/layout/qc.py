@@ -391,14 +391,26 @@ def filter_components_by_layout_qc(
 def _extract_coordinates(
     layout: pd.DataFrame | np.ndarray,
 ) -> np.ndarray | None:
-    """Return an ``(n, d)`` float array of layout coordinates, or ``None``."""
+    """Return an ``(n, d)`` float array of layout coordinates, or ``None``.
+
+    For DataFrames, only ``x``/``y``/``z`` columns whose values are all finite
+    are kept. That way a 2D layout table that still has an all-missing ``z``
+    column (for example after concatenating with 3D layouts) is evaluated in
+    2D instead of being treated as invalid.
+    """
     if isinstance(layout, np.ndarray):
         coords = np.asarray(layout, dtype=float)
         if coords.ndim != 2 or coords.shape[1] < 2:
             return None
         return coords
 
-    coord_cols = [col for col in _COORD_COLUMNS if col in layout.columns]
+    coord_cols: list[str] = []
+    for col in _COORD_COLUMNS:
+        if col not in layout.columns:
+            continue
+        values = layout[col].to_numpy(dtype=float, copy=False)
+        if np.isfinite(values).all():
+            coord_cols.append(col)
     if len(coord_cols) < 2:
         return None
     return layout.loc[:, coord_cols].to_numpy(dtype=float, copy=True)
