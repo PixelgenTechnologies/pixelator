@@ -19,6 +19,12 @@ from pixelator.pna.analysis_engine import (
     PerComponentTask,
 )
 from pixelator.pna.graph import PNAGraph
+from pixelator.pna.layout.qc import (
+    compute_layout_qc,
+    filter_components_by_layout_qc,
+    layout_passes_qc,
+    summarize_layout_qc,
+)
 from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter, PxlFile
 
@@ -193,4 +199,10 @@ class CreateLayout(PerComponentTask):
             os.remove(Path(fname))
 
 
-__all__ = ["CreateLayout"]
+__all__ = [
+    "CreateLayout",
+    "compute_layout_qc",
+    "filter_components_by_layout_qc",
+    "layout_passes_qc",
+    "summarize_layout_qc",
+]
