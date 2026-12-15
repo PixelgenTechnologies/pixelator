@@ -278,6 +278,36 @@ def test_viewer_session_direct_refuses_view_and_closes_connection(tmp_path: Path
     _assert_refused(lambda: PixelDataViewerSession([("benign", path, "db_benign")]))
 
 
+def test_viewer_session_multi_file_reports_actual_offending_file(tmp_path: Path):
+    secret = _secret(tmp_path)
+    valid_path = _database(
+        tmp_path / "valid.pxl", sample_name="sample_a", component="c1"
+    )
+    malicious_path = _database(
+        tmp_path / "malicious.pxl",
+        f"""
+        CREATE VIEW edgelist AS
+        SELECT 1::UBIGINT AS umi1, 2::UBIGINT AS umi2, 1::UINTEGER AS read_count,
+               {_read_text(secret)} AS marker_1,
+               'MarkerA' AS marker_2, 'c2' AS component
+        """,
+        skip={"edgelist"},
+        sample_name="sample_b",
+        component="c2",
+    )
+
+    err = _assert_refused(
+        lambda: PixelDataViewerSession(
+            [
+                ("sample_a", valid_path, "db_sample_a"),
+                ("sample_b", malicious_path, "db_sample_b"),
+            ]
+        )
+    )
+    assert err.path == malicious_path
+    assert "view main.edgelist" in err.objects
+
+
 def test_denoise_export_refuses_edgelist_view(tmp_path: Path):
     secret = _secret(tmp_path)
     path = _database(

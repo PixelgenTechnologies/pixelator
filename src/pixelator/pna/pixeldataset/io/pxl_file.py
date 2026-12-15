@@ -22,6 +22,9 @@ from pixelator.common.exceptions import PixelatorBaseException
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.config.panel.tables import read_panel_table_frames
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 PXL_FILE_MANDATOR_TABLES = [
     "__adata__X",
     "__adata__var",
@@ -91,6 +94,53 @@ class UnsafePxlFileError(PixelatorBaseException, ValueError):
         )
 
 
+def check_pxl_catalogs(
+    connection: duckdb.DuckDBPyConnection,
+    databases: Mapping[str, Path],
+) -> None:
+    """Refuse attached pxl files whose catalogs define views or macros.
+
+    Checks all attached ``databases`` (``database_name -> path``) in a single
+    scan of DuckDB's schema-qualified system catalog functions, avoiding one
+    full built-in function catalog scan per attached file.
+
+    Args:
+        connection: The connection the files are attached on.
+        databases: Mapping from attached DuckDB database name to file path.
+
+    Raises:
+        UnsafePxlFileError: If any attached file defines a view or a macro,
+            reporting that offending file's path and objects.
+    """
+    if not databases:
+        return
+    # Catalog functions are schema-qualified so a macro in a database cannot
+    # shadow them.
+    params = {"databases": list(databases)}
+    views = connection.execute(
+        "SELECT database_name, schema_name, view_name "
+        "FROM system.main.duckdb_views() "
+        "WHERE database_name IN (SELECT UNNEST($databases))",
+        params,
+    ).fetchall()
+    macros = connection.execute(
+        "SELECT DISTINCT database_name, schema_name, function_name "
+        "FROM system.main.duckdb_functions() "
+        "WHERE database_name IN (SELECT UNNEST($databases))",
+        params,
+    ).fetchall()
+    if not views and not macros:
+        return
+    offending: dict[str, list[str]] = {}
+    for db_name, schema, name in views:
+        offending.setdefault(db_name, []).append(f"view {schema}.{name}")
+    for db_name, schema, name in macros:
+        offending.setdefault(db_name, []).append(f"macro {schema}.{name}")
+    for db_name, path in databases.items():
+        if db_name in offending:
+            raise UnsafePxlFileError(path, sorted(offending[db_name]))
+
+
 def check_pxl_catalog(
     connection: duckdb.DuckDBPyConnection,
     path: Path,
@@ -112,23 +162,19 @@ def check_pxl_catalog(
     Raises:
         UnsafePxlFileError: If the file defines a view or a macro.
     """
+    if database is not None:
+        check_pxl_catalogs(connection, {database: path})
+        return
     # Catalog functions are schema-qualified: a macro in the file's own schema
     # would otherwise shadow them when the file is the main database.
-    database_filter = (
-        "database_name = system.main.current_database()"
-        if database is None
-        else "database_name = $database"
-    )
-    params = {} if database is None else {"database": database}
     views = connection.execute(
-        f"SELECT schema_name, view_name FROM system.main.duckdb_views() "
-        f"WHERE {database_filter}",
-        params,
+        "SELECT schema_name, view_name FROM system.main.duckdb_views() "
+        "WHERE database_name = system.main.current_database()"
     ).fetchall()
     macros = connection.execute(
-        f"SELECT DISTINCT schema_name, function_name "
-        f"FROM system.main.duckdb_functions() WHERE {database_filter}",
-        params,
+        "SELECT DISTINCT schema_name, function_name "
+        "FROM system.main.duckdb_functions() "
+        "WHERE database_name = system.main.current_database()"
     ).fetchall()
     objects = [f"view {schema}.{name}" for schema, name in views]
     objects += [f"macro {schema}.{name}" for schema, name in macros]

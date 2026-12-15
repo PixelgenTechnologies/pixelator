@@ -19,7 +19,7 @@ from .pxl_file import (
     PXL_FILE_MANDATOR_TABLES,
     PXL_FILE_OTHER_TABLES,
     PxlFile,
-    check_pxl_catalog,
+    check_pxl_catalogs,
 )
 from .query_builder import Query, marker_rename_expression
 
@@ -307,12 +307,16 @@ class PixelDataViewerSession:
         return connection
 
     def _attach_to_files(self, connection: duckdb.DuckDBPyConnection) -> None:
+        if not self._sources:
+            return
         query = ""
         for _sample_name, path, db_name in self._sources:
             query += f"ATTACH DATABASE '{path}' AS {db_name} (READ_ONLY);\n"
         connection.execute(query)
-        for _sample_name, path, db_name in self._sources:
-            check_pxl_catalog(connection, path, database=db_name)
+        check_pxl_catalogs(
+            connection,
+            {db_name: path for _sample_name, path, db_name in self._sources},
+        )
 
     def _simple_union_table_view(
         self,
