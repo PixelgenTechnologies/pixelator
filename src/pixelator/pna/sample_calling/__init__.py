@@ -124,7 +124,7 @@ def sample_calling(
     ):
         panel = PNAAntibodyPanel.from_pxl_dataset(input_pxl)
         # A sample without components gets a null file with the pool's metadata.
-        pool_metadata = next(iter(input_pxl.metadata().values()), {})
+        pool_metadata: dict = next(iter(input_pxl.metadata().values()), {})
         work_dir = Path(work_dir_name)
         # Everything is decided and every edgelist is written with the input
         # session, and the session is closed before any output file is opened.

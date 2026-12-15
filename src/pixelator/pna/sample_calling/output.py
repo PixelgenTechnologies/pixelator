@@ -7,6 +7,7 @@ Copyright © 2026 Pixelgen Technologies AB.
 """
 
 from pathlib import Path
+from typing import AbstractSet
 
 import duckdb
 import polars as pl
@@ -29,7 +30,7 @@ _HASH_MARKER_MAP_TABLE = "hash_marker_map"
 def write_sample_edgelists(
     con: duckdb.DuckDBPyConnection,
     samples: list[str],
-    hashing_antibodies: set[str],
+    hashing_antibodies: AbstractSet[str],
     work_dir: Path,
 ) -> dict[str, Path]:
     """Write the final edges of each sample's components to ``work_dir``.
@@ -98,7 +99,7 @@ def write_sample_pxl(
     components: pl.DataFrame,
     original_hash_counts: pl.DataFrame,
     panel: PNAAntibodyPanel,
-    hashing_antibodies: set[str],
+    hashing_antibodies: AbstractSet[str],
 ) -> None:
     """Write the pxl file of one sample.
 
@@ -146,7 +147,7 @@ def write_sample_pxl(
 
 
 def _markers_after_hash_collapse(
-    panel: PNAAntibodyPanel, hashing_antibodies: set[str]
+    panel: PNAAntibodyPanel, hashing_antibodies: AbstractSet[str]
 ) -> list[str]:
     """Return count-matrix markers after hashing ids collapse to their base name.
 

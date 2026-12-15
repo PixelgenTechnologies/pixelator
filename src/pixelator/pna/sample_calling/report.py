@@ -4,6 +4,7 @@ Copyright © 2025 Pixelgen Technologies AB.
 """
 
 import logging
+from typing import cast
 
 import polars as pl
 
@@ -196,7 +197,8 @@ def warn_if_undetermined_has_high_enrichment(
     ]
     if factors.is_empty():
         return
-    if (factors > enrichment_threshold).mean() > 0.05:
+    high_fraction = cast(float, (factors > enrichment_threshold).mean())
+    if high_fraction > 0.05:
         logger.warning(
             f"There are more than 5% of components in {undetermined_sample_name} that have a high hash enrichment factor. "
             "This may indicate that the samplesheet has the wrong sample indices."
