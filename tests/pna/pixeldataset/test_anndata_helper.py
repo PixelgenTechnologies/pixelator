@@ -154,7 +154,7 @@ def test_anndata_helper_ignores_stored_transforms(tmp_path: Path, pxl_file: Path
     legacy = tmp_path / "legacy.pxl"
     shutil.copy(pxl_file, legacy)
     with duckdb.connect(str(legacy)) as connection:
-        x = connection.execute('SELECT * FROM "__adata__X"').pl()
+        x = connection.sql('SELECT * FROM "__adata__X"').pl()
         stale = x.with_columns(pl.exclude("index").cast(pl.Float64) * 0 - 1)
         for key in ("clr", "log1p", "custom"):
             connection.execute(

@@ -223,7 +223,7 @@ def process_component(comp_name, edgelist_path, tmpdir):
             """,
             [str(edgelist_path), comp_name],
         )
-        comp_edgelist = con.execute("SELECT umi1, umi2 FROM comp_edgelist").pl()
+        comp_edgelist = con.sql("SELECT umi1, umi2 FROM comp_edgelist").pl()
         graph = nx.from_edgelist(comp_edgelist.rows())
         core_numbers = pd.Series(nx.core_number(graph))
         high_cores = core_numbers[core_numbers > 1].index
