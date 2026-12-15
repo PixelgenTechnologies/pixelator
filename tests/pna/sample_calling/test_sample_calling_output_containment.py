@@ -5,6 +5,9 @@ as the basename of the ``.dehashed.pxl`` file, the parameter JSON, and the
 report JSON. These tests require that command to refuse a sample name that is
 not a plain file name, and to leave the filesystem unchanged outside the stage
 directory (and write no partial stage outputs) when a sample name is refused.
+The name rule itself is ``validate_output_name``, which ``read_samplesheet``
+applies before the input is opened: these tests only pin that a refused
+samplesheet leaves no trace, for a null and for a real input.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
@@ -14,10 +17,10 @@ from __future__ import annotations
 import csv
 import os
 from pathlib import Path
+from typing import NamedTuple
 
-from click.testing import CliRunner
+import pytest
 
-from pixelator import cli
 from pixelator.pna.pixeldataset.io import write_null_pxl
 from tests.pna.sample_calling.synthetic_data import POOL_NAME
 
@@ -26,41 +29,12 @@ _SENTINEL = b"sentinel-do-not-replace\n"
 _SUFFIXES = (".dehashed.pxl", ".meta.json", ".report.json")
 
 
-def _write_samplesheet(
-    path: Path, pool: str, samples: str | list[tuple[str, int]]
-) -> None:
-    rows = [(samples, 1)] if isinstance(samples, str) else samples
+def _write_samplesheet(path: Path, pool: str, rows: list[tuple[str, object]]) -> None:
     with path.open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["pool", "sample", "hash_index"])
         for sample, hash_index in rows:
             writer.writerow([pool, sample, hash_index])
-
-
-def _write_null_input(directory: Path, pool: str = "poolA") -> Path:
-    written = write_null_pxl(
-        directory / f"{pool}.graph.pxl",
-        sample_name=pool,
-        reason=_NULL_REASON,
-    )
-    return written.path
-
-
-def _invoke(pxl: Path, samplesheet: Path, output: Path):
-    return CliRunner().invoke(
-        cli.main_cli,
-        [
-            "--cores",
-            "1",
-            "single-cell-pna",
-            "sample-calling",
-            str(pxl),
-            "--samplesheet",
-            str(samplesheet),
-            "--output",
-            str(output),
-        ],
-    )
 
 
 def _snapshot(root: Path) -> dict[Path, tuple]:
@@ -106,10 +80,6 @@ def _assert_confined(
     )
 
 
-def _assert_refused(result) -> None:
-    assert result.exit_code != 0, result.output
-
-
 def _assert_no_stage_outputs(output: Path) -> None:
     """Fail if the stage directory contains a dataset, parameter file, or report."""
     stage = output / "sample_calling"
@@ -121,269 +91,104 @@ def _assert_no_stage_outputs(output: Path) -> None:
     assert written == [], f"sample calling wrote {written}"
 
 
-def _plant_bytes(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(payload)
+class HostileTree(NamedTuple):
+    """Directories around ``--output`` that a bad sample name could reach."""
+
+    output: Path
+    stage: Path
+    outside: Path
+    sentinels: dict[Path, bytes]
 
 
-def _assert_unchanged(path: Path, payload: bytes) -> None:
-    assert path.is_file(), f"{path} was removed"
-    assert path.read_bytes() == payload, f"{path} was replaced"
+@pytest.fixture(name="hostile_tree")
+def hostile_tree_fixture(tmp_path) -> HostileTree:
+    """A tree with sentinel files outside the stage and a symlink out of it.
 
-
-def test_plain_sample_name_stays_inside_sample_calling_output(tmp_path):
-    """A single path segment is written under the sample-calling directory."""
-    output = tmp_path / "out"
-    source = _write_null_input(tmp_path, "poolA")
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", "sample1")
-    before = _snapshot(tmp_path)
-
-    result = _invoke(source, samplesheet, output)
-
-    assert result.exit_code == 0, result.output
-    _assert_confined(before, tmp_path, output, result)
-    stage = output / "sample_calling"
-    assert (stage / "sample1.dehashed.pxl").is_file()
-    assert (stage / "sample1.meta.json").is_file()
-    assert (stage / "sample1.report.json").is_file()
-
-
-def test_null_sample_calling_rejects_absolute_sample_name(tmp_path):
-    """An absolute sample name must not replace a file outside ``--output``."""
-    output = tmp_path / "out"
-    outside = tmp_path / "outside"
-    target = outside / "planted"
-    payloads = {
-        Path(f"{target}{suffix}"): _SENTINEL + suffix.encode() for suffix in _SUFFIXES
-    }
-    for path, payload in payloads.items():
-        _plant_bytes(path, payload)
-    source = _write_null_input(tmp_path, "poolA")
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", [("kept", 1), (str(target), 2)])
-    before = _snapshot(tmp_path)
-
-    result = _invoke(source, samplesheet, output)
-
-    for path, payload in payloads.items():
-        _assert_unchanged(path, payload)
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
-
-
-def test_null_sample_calling_rejects_parent_directory_sample_name(tmp_path):
-    """Parent-directory segments must not create a directory outside ``--output``."""
-    output = tmp_path / "out"
-    outside = tmp_path / "outside" / "nested"
-    stage = output / "sample_calling"
-    sample = os.path.relpath(outside / "planted", stage)
-    assert ".." in Path(sample).parts
-    source = _write_null_input(tmp_path, "poolA")
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", [("kept", 1), (sample, 2)])
-    before = _snapshot(tmp_path)
-
-    result = _invoke(source, samplesheet, output)
-
-    assert not outside.exists()
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
-
-
-def test_null_sample_calling_does_not_write_parent_segments_outside_output(tmp_path):
-    """A parent-directory sample name must not write beside a same-prefix directory.
-
+    ``outside/planted.*`` and ``out_evil/escaped.*`` hold sentinel files.
     ``out_evil`` shares the ``out`` prefix, so a string-prefix containment check
-    accepts it. The resolved path is still outside the output directory.
-    """
-    output = tmp_path / "out"
-    victim_dir = tmp_path / "out_evil"
-    sample = "../../out_evil/escaped"
-    payloads = {
-        victim_dir / f"escaped{suffix}": _SENTINEL + suffix.encode()
-        for suffix in _SUFFIXES
-    }
-    for path, payload in payloads.items():
-        _plant_bytes(path, payload)
-
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", [("kept", 1), (sample, 2)])
-    source = _write_null_input(tmp_path, "poolA")
-    before = _snapshot(tmp_path)
-
-    result = _invoke(source, samplesheet, output)
-
-    _assert_refused(result)
-    for path, payload in payloads.items():
-        _assert_unchanged(path, payload)
-    _assert_confined(before, tmp_path, output, result)
-    _assert_no_stage_outputs(output)
-
-
-def test_null_sample_calling_rejects_a_path_separator_in_the_sample_name(tmp_path):
-    """A sample name with a path separator must be refused before any write."""
-    output = tmp_path / "out"
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", [("kept", 1), ("nested/sample", 2)])
-    source = _write_null_input(tmp_path, "poolA")
-
-    result = _invoke(source, samplesheet, output)
-
-    _assert_refused(result)
-    assert not (output / "sample_calling" / "nested").exists()
-    _assert_no_stage_outputs(output)
-
-
-def test_null_sample_calling_rejects_symlink_component(tmp_path):
-    """A symlink inside the stage must not redirect the sample file outside it.
-
-    The sample name has no absolute path and no ``..`` segment. The stage
-    directory already contains ``hop`` pointing at a directory outside
-    ``--output``. Opening the joined path follows that link.
+    accepts it. ``out/sample_calling/hop`` is a symlink to ``outside``.
     """
     output = tmp_path / "out"
     stage = output / "sample_calling"
     outside = tmp_path / "outside"
-    outside.mkdir(parents=True)
     stage.mkdir(parents=True)
+    outside.mkdir()
     (stage / "hop").symlink_to(outside, target_is_directory=True)
-    payloads = {
-        outside / f"planted{suffix}": _SENTINEL + suffix.encode()
-        for suffix in _SUFFIXES
-    }
-    for path, payload in payloads.items():
-        _plant_bytes(path, payload)
-    source = _write_null_input(tmp_path, "poolA")
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", "hop/planted")
-    before = _snapshot(tmp_path)
-
-    result = _invoke(source, samplesheet, output)
-
-    for path, payload in payloads.items():
-        _assert_unchanged(path, payload)
-    assert (stage / "hop").is_symlink()
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
+    (tmp_path / "out_evil").mkdir()
+    sentinels = {}
+    for directory, name in ((outside, "planted"), (tmp_path / "out_evil", "escaped")):
+        for suffix in _SUFFIXES:
+            path = directory / f"{name}{suffix}"
+            sentinels[path] = _SENTINEL + suffix.encode()
+            path.write_bytes(sentinels[path])
+    return HostileTree(output, stage, outside, sentinels)
 
 
-def test_null_sample_calling_rejects_symlink_collapsed_by_parent_segment(tmp_path):
-    """Lexical ``..`` cleanup must not hide a symlink walked at write time.
+def _assert_refused_without_writes(
+    tree: HostileTree, tmp_path: Path, before: dict, result
+) -> None:
+    assert result.exit_code != 0, result.output
+    for path, payload in tree.sentinels.items():
+        assert path.read_bytes() == payload, f"{path} was replaced"
+    assert (tree.stage / "hop").is_symlink()
+    _assert_confined(before, tmp_path, tree.output, result)
+    _assert_no_stage_outputs(tree.output)
 
-    ``hop/../planted`` normalizes to ``planted`` inside the stage when ``..``
-    is removed without looking at the filesystem. ``hop`` is a symlink to a
-    directory outside ``--output``, and the write walks ``hop`` before ``..``.
+
+@pytest.mark.parametrize(
+    ("sample", "hash_index", "message"),
+    [
+        ("<absolute>", 2, "is not allowed"),
+        ("../../out_evil/escaped", 2, "is not allowed"),
+        ("<relative>", 2, "is not allowed"),
+        ("nested/sample", 2, "is not allowed"),
+        ("hop/planted", 2, "is not allowed"),
+        ("hop/../planted", 2, "is not allowed"),
+        ("undetermined", 2, "not allowed in the samplesheet"),
+        ("poolA_undetermined", 2, "not allowed in the samplesheet"),
+        ("sample1", 1.5, "positive whole number"),
+    ],
+)
+def test_refuses_bad_samplesheet_before_any_write(
+    tmp_path, hostile_tree, run_sample_calling, sample, hash_index, message
+):
+    """A bad sample name or hash index is refused before anything is written.
+
+    This holds for a null input too. A name that points out of the stage must
+    not change or create anything outside it.
     """
-    output = tmp_path / "out"
-    stage = output / "sample_calling"
-    outside = tmp_path / "outside"
-    outside.mkdir(parents=True)
-    stage.mkdir(parents=True)
-    (stage / "hop").symlink_to(outside, target_is_directory=True)
-    source = _write_null_input(tmp_path, "poolA")
+    if sample == "<absolute>":
+        sample = str(hostile_tree.outside / "planted")
+    elif sample == "<relative>":
+        sample = os.path.relpath(
+            hostile_tree.outside / "nested" / "planted", hostile_tree.stage
+        )
+    source = write_null_pxl(
+        tmp_path / "poolA.graph.pxl", sample_name="poolA", reason=_NULL_REASON
+    ).path
     samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(samplesheet, "poolA", "hop/../planted")
+    _write_samplesheet(samplesheet, "poolA", [("kept", 1), (sample, hash_index)])
     before = _snapshot(tmp_path)
 
-    result = _invoke(source, samplesheet, output)
+    result = run_sample_calling(source, samplesheet, hostile_tree.output)
 
-    assert not (tmp_path / "planted.dehashed.pxl").exists()
-    assert not (tmp_path / "planted.meta.json").exists()
-    assert not (tmp_path / "planted.report.json").exists()
-    assert list(outside.iterdir()) == []
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
+    _assert_refused_without_writes(hostile_tree, tmp_path, before, result)
+    assert message in result.output + str(result.exception)
+    assert not (hostile_tree.outside / "nested").exists()
 
 
-def test_real_pxl_sample_calling_rejects_parent_directory_sample_name(
-    synthetic_hashed_pxl, tmp_path
+def test_real_pxl_refuses_path_like_sample_name(
+    synthetic_hashed_pxl, tmp_path, hostile_tree, run_sample_calling
 ):
-    """A called sample from a real pxl must not be written outside ``--output``.
-
-    ``out_evil`` shares the ``out`` prefix, so a string-prefix containment check
-    accepts the resolved path. The file is still outside the output directory.
-    """
-    output = tmp_path / "out"
-    outside = tmp_path / "out_evil"
-    outside.mkdir()
-    sample = "../../out_evil/escaped"
+    """The refusal also comes before any write when the input is a real pool."""
     samplesheet = tmp_path / "samplesheet.csv"
     _write_samplesheet(
-        samplesheet, POOL_NAME, [(sample, 1), ("Raji", 2), ("Jurkat", 3)]
+        samplesheet,
+        POOL_NAME,
+        [("../../out_evil/escaped", 1), ("Raji", 2), ("Jurkat", 3)],
     )
     before = _snapshot(tmp_path)
 
-    result = _invoke(synthetic_hashed_pxl, samplesheet, output)
+    result = run_sample_calling(synthetic_hashed_pxl, samplesheet, hostile_tree.output)
 
-    assert list(outside.iterdir()) == []
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
-
-
-def test_real_pxl_sample_calling_rejects_absolute_sample_name(
-    synthetic_hashed_pxl, tmp_path
-):
-    """An absolute called-sample path must not create a pxl outside ``--output``."""
-    output = tmp_path / "out"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    target = outside / "planted"
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(
-        samplesheet, POOL_NAME, [(str(target), 1), ("Raji", 2), ("Jurkat", 3)]
-    )
-    before = _snapshot(tmp_path)
-
-    result = _invoke(synthetic_hashed_pxl, samplesheet, output)
-
-    assert list(outside.iterdir()) == []
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
-
-
-def test_real_pxl_sample_calling_rejects_a_path_separator_in_the_sample_name(
-    synthetic_hashed_pxl, tmp_path
-):
-    """A called sample with a path separator must be refused before any write."""
-    output = tmp_path / "out"
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(
-        samplesheet, POOL_NAME, [("nested/called", 1), ("Raji", 2), ("Jurkat", 3)]
-    )
-
-    result = _invoke(synthetic_hashed_pxl, samplesheet, output)
-
-    _assert_refused(result)
-    assert not (output / "sample_calling" / "nested").exists()
-    _assert_no_stage_outputs(output)
-
-
-def test_real_pxl_sample_calling_rejects_symlink_component(
-    synthetic_hashed_pxl, tmp_path
-):
-    """A called sample must not follow a stage symlink out of ``--output``."""
-    output = tmp_path / "out"
-    stage = output / "sample_calling"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    stage.mkdir(parents=True)
-    (stage / "hop").symlink_to(outside, target_is_directory=True)
-    samplesheet = tmp_path / "samplesheet.csv"
-    _write_samplesheet(
-        samplesheet, POOL_NAME, [("hop/planted", 1), ("Raji", 2), ("Jurkat", 3)]
-    )
-    before = _snapshot(tmp_path)
-
-    result = _invoke(synthetic_hashed_pxl, samplesheet, output)
-
-    assert list(outside.iterdir()) == []
-    assert (stage / "hop").is_symlink()
-    _assert_confined(before, tmp_path, output, result)
-    _assert_refused(result)
-    _assert_no_stage_outputs(output)
+    _assert_refused_without_writes(hostile_tree, tmp_path, before, result)
