@@ -11,9 +11,10 @@ Copyright © 2025 Pixelgen Technologies AB.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import duckdb
 
@@ -21,9 +22,6 @@ from pixelator.common.duckdb_utils import connect_duckdb
 from pixelator.common.exceptions import PixelatorBaseException
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.config.panel.tables import read_panel_table_frames
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 PXL_FILE_MANDATOR_TABLES = [
     "__adata__X",
@@ -96,7 +94,7 @@ class UnsafePxlFileError(PixelatorBaseException, ValueError):
 
 def check_pxl_catalog(
     connection: duckdb.DuckDBPyConnection,
-    target: Path | Mapping[str, Path],
+    target: Path | str | os.PathLike[str] | Mapping[str, Path | str],
 ) -> None:
     """Refuse pxl files whose catalogs define views or macros.
 
@@ -108,21 +106,26 @@ def check_pxl_catalog(
 
     Args:
         connection: The connection the file(s) are opened or attached on.
-        target: A ``Path`` for a file opened directly as the connection's main
+        target: A file path for a file opened directly as the connection's main
             database, or a ``database_name -> path`` mapping for attached
             databases.
 
     Raises:
         UnsafePxlFileError: If any target file defines a view or a macro,
             reporting that offending file's path and objects.
+        TypeError: If ``target`` is neither a path nor a mapping.
     """
-    if isinstance(target, Path):
+    if isinstance(target, Mapping):
+        databases: Mapping[str, Path | str] = target
+    elif isinstance(target, (str, os.PathLike)):
         row = connection.execute("SELECT system.main.current_database()").fetchone()
         if row is None:
             raise RuntimeError("Could not determine current DuckDB database name")
-        databases: Mapping[str, Path] = {row[0]: target}
+        databases = {row[0]: Path(target)}
     else:
-        databases = target
+        raise TypeError(
+            f"target must be a path or database-to-path mapping, got {type(target).__name__}"
+        )
     if not databases:
         return
     # Catalog functions are schema-qualified so a macro in a target database
@@ -149,7 +152,7 @@ def check_pxl_catalog(
         offending.setdefault(db_name, []).append(f"macro {schema}.{name}")
     for db_name, path in databases.items():
         if db_name in offending:
-            raise UnsafePxlFileError(path, sorted(offending[db_name]))
+            raise UnsafePxlFileError(Path(path), sorted(offending[db_name]))
 
 
 def connect_pxl_file_read_only(path: Path) -> duckdb.DuckDBPyConnection:

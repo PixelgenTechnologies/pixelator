@@ -413,10 +413,11 @@ def test_writer_filterer_and_copy_databases_refuse_views_and_macros(tmp_path: Pa
     )
 
     for bad_path in (with_view, with_macro):
-        writer = PixelFileWriter(bad_path, exits_ok=False)
-        _assert_refused(writer.open)
-        with pytest.raises(ValueError, match="Connection is not open"):
-            writer.get_connection()
+        for writer_path in (bad_path, str(bad_path)):
+            writer = PixelFileWriter(writer_path, exits_ok=False)  # type: ignore[arg-type]
+            _assert_refused(writer.open)
+            with pytest.raises(ValueError, match="Connection is not open"):
+                writer.get_connection()
 
         _assert_refused(
             lambda p=bad_path: InplacePixelDataFilterer(PxlFile(p)).filter_components(
