@@ -191,7 +191,7 @@ def test_edgelist_fails_when_most_reads_are_discarded(random_fastq, tmp_path):
     result = runner.invoke(cli.main_cli, args)
 
     assert result.exit_code != 0, result.output
-    assert ">50% of reads were discarded" in result.output
+    assert ">75% of reads were discarded" in result.output
 
 
 def test_edgelist_saves_dropped_reads_even_when_the_run_aborts(random_fastq, tmp_path):

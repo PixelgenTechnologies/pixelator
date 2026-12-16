@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import duckdb
 import numpy as np
 import pandas as pd
 import polars as pl
@@ -11,7 +12,8 @@ from anndata import AnnData
 
 from pixelator.common.config import AntibodyPanelMetadata
 from pixelator.pna.config.panel import PNAAntibodyPanel
-from pixelator.pna.pixeldataset.io import PixelFileWriter
+from pixelator.pna.pixeldataset import PNAPixelDataset
+from pixelator.pna.pixeldataset.io import PixelFileWriter, copy_databases
 
 
 class TestPixelFileWriter:
@@ -35,6 +37,39 @@ class TestPixelFileWriter:
                 .fetchone()[0]
             )
         assert setting == str(duckdb_tmp.absolute())
+
+    def test_rewriting_edgelist_does_not_grow_the_file(self, tmp_path):
+        """Replacing a table must reuse the old table's space, not add to it."""
+        rng = np.random.default_rng(0)
+        n = 500_000
+        edgelist = pl.DataFrame(
+            {
+                "umi1": rng.integers(0, 2**60, n, dtype=np.uint64),
+                "umi2": rng.integers(0, 2**60, n, dtype=np.uint64),
+                "read_count": rng.integers(1, 100, n, dtype=np.uint32),
+                "marker_1": [f"m{i % 50}" for i in range(n)],
+                "marker_2": [f"m{i % 40}" for i in range(n)],
+                "component": [f"c{i % 100}" for i in range(n)],
+            }
+        )
+        target = tmp_path / "file.pxl"
+        with PixelFileWriter(target) as writer:
+            writer.write_edgelist(edgelist)
+        size_before = target.stat().st_size
+
+        # Same shape as denoise: copy the file, then replace the edgelist.
+        denoised = tmp_path / "denoised.pxl"
+        denoised.write_bytes(target.read_bytes())
+        with PixelFileWriter(denoised) as writer:
+            writer.write_edgelist(edgelist.head(n - 1000))
+            rows = (
+                writer.get_connection()
+                .execute("SELECT count(*) FROM edgelist")
+                .fetchone()[0]
+            )
+
+        assert rows == n - 1000
+        assert denoised.stat().st_size < size_before * 1.2
 
     def test_open_applies_memory_limit_and_threads(self, tmp_path):
         """The writer's DuckDB connection takes the memory limit and thread count."""
@@ -117,7 +152,7 @@ class TestPixelFileWriter:
             getattr(writer, f"write_{table_name}")(parquet_path)
             stored = (
                 writer.get_connection()
-                .execute(f"SELECT {', '.join(sort_keys)} FROM {table_name}")
+                .sql(f"SELECT {', '.join(sort_keys)} FROM {table_name}")
                 .pl()
             )
 
@@ -150,7 +185,7 @@ class TestPixelFileWriter:
             writer.write_adata(adata_data)
             tables = set(
                 writer.get_connection()
-                .execute("SELECT table_name FROM duckdb_tables()")
+                .sql("SELECT table_name FROM duckdb_tables()")
                 .pl()["table_name"]
             )
 
@@ -272,3 +307,34 @@ class TestPixelFileWriter:
 
         assert {"control", "sequence_1", "sequence_2"} <= columns
         assert "panel_metadata" in uns_value
+
+    def test_newly_written_pxl_uses_duckdb_v2_storage_format(self, tmp_path):
+        """New PXL files created via PixelFileWriter and copy_databases use DuckDB 2.x storage."""
+        target = tmp_path / "new.pxl"
+        with PixelFileWriter(target) as writer:
+            writer.write_metadata({"sample_name": "test_sample"})
+
+        copied = tmp_path / "copied.pxl"
+        copy_databases(target, copied)
+
+        for path in (target, copied):
+            with duckdb.connect(str(path), read_only=True) as con:
+                row = con.execute(
+                    "SELECT tags FROM duckdb_databases() WHERE internal = false"
+                ).fetchone()
+            assert row is not None
+            assert row[0]["storage_version"].startswith("v2.")
+
+    def test_v1_pxl_fixture_reads_cleanly(self, pna_pxl_file):
+        """Existing DuckDB 1.x (v1.0.0+) PXL files remain readable under DuckDB 2.x."""
+        with duckdb.connect(str(pna_pxl_file), read_only=True) as con:
+            row = con.execute(
+                "SELECT tags FROM duckdb_databases() WHERE internal = false"
+            ).fetchone()
+        assert row is not None
+        assert row[0]["storage_version"] == "v1.0.0+"
+
+        dataset = PNAPixelDataset.from_files(pna_pxl_file)
+        assert dataset.metadata()
+        assert dataset.adata().n_obs > 0
+        assert dataset.edgelist().to_polars().height > 0

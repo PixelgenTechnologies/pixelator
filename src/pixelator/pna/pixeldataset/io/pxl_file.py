@@ -244,7 +244,7 @@ class PxlFile:
         """Read the metadata from the PXL file."""
         try:
             with connect_pxl_file_read_only(self.path) as con:
-                metadata = con.sql("SELECT * FROM metadata").fetchone()
+                metadata = con.execute("SELECT * FROM metadata").fetchone()
                 return json.loads(metadata[0]) if metadata else {}
         except duckdb.CatalogException:
             return {}

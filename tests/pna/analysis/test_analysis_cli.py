@@ -1,5 +1,6 @@
 """Copyright © 2025 Pixelgen Technologies AB."""
 
+import json
 import shutil
 
 from click.testing import CliRunner
@@ -9,7 +10,7 @@ from pixelator.pna.pixeldataset import read
 
 
 def test_runs_ok(synthetic_analysis_pxl_file, tmp_path):
-    """The analysis command adds proximity, SVD and k-core results to the pxl file.
+    """The analysis command adds proximity, SVD, k-core and degree results.
 
     Args:
         synthetic_analysis_pxl_file: synthetic analysis pxl file.
@@ -34,6 +35,7 @@ def test_runs_ok(synthetic_analysis_pxl_file, tmp_path):
         "--svd-nbr-of-pivots",
         "10",
         "--compute-k-cores",
+        "--compute-degree-distribution",
     ]
     result = CliRunner().invoke(cli.main_cli, args)
 
@@ -55,3 +57,15 @@ def test_runs_ok(synthetic_analysis_pxl_file, tmp_path):
     assert "svd_var_expl_s1" in obs.columns
     assert "svd_var_expl_s2" in obs.columns
     assert "svd_var_expl_s3" in obs.columns
+
+    # `--compute-degree-distribution`
+    assert "umi1_mean_degree" in obs.columns
+    assert "umi2_mean_degree" in obs.columns
+    report = json.loads(
+        (output_dir / "analysis" / "PNA055_Sample07_S7.report.json").read_text()
+    )
+    node_degrees = report["node_degrees"]
+    assert node_degrees["umi1_degree_distribution"]
+    assert node_degrees["umi2_degree_distribution"]
+    assert node_degrees["median_umi1_mean_degree"] == obs["umi1_mean_degree"].median()
+    assert node_degrees["median_umi2_mean_degree"] == obs["umi2_mean_degree"].median()

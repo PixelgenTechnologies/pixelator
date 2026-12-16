@@ -4,12 +4,14 @@ Copyright © 2024 Pixelgen Technologies AB.
 """
 
 import logging
+import typing
 from copy import deepcopy
 from typing import Literal
 
 import networkx as nx
 import numpy as np
 import pandas as pd
+import polars as pl
 import scipy as sp
 
 from pixelator.common.exceptions import PixelatorBaseException
@@ -399,3 +401,121 @@ class SvdAnalysis(PerComponentTask):
         adata.obs = adata.obs.join(data)
         with PixelFileWriter(pxl_file_target.path) as writer:
             writer.write_adata(adata)
+
+
+NODE_TYPES = ("umi1", "umi2")
+
+
+def summarize_node_degrees(edgelist: pl.LazyFrame | pl.DataFrame) -> pd.DataFrame:
+    """Summarize the node degree distribution of a component.
+
+    The degree of a node is the number of distinct nodes it shares an edge with.
+    Nodes are counted separately for each node type (``umi1`` and ``umi2``).
+
+    Args:
+        edgelist: the edgelist of a component, with ``umi1`` and ``umi2`` columns.
+
+    Returns:
+        a long-format dataframe with the columns ``node_type``, ``degree`` and
+        ``n_nodes``, giving the number of nodes of each type per degree.
+    """
+    edges = edgelist.lazy().select(*NODE_TYPES).unique()
+    histograms = [
+        edges.group_by(node_type)
+        .agg(pl.len().alias("degree"))
+        .group_by("degree")
+        .agg(pl.len().alias("n_nodes"))
+        .select(
+            pl.lit(node_type).alias("node_type"),
+            pl.col("degree").cast(pl.Int64),
+            pl.col("n_nodes").cast(pl.Int64),
+        )
+        for node_type in NODE_TYPES
+    ]
+    return pl.concat(histograms).sort("node_type", "degree").collect().to_pandas()
+
+
+class DegreeAnalysis(PerComponentTask):
+    """Compute the node degree distribution of each component.
+
+    Per component, the mean degree of each node type is added to ``adata.obs``
+    as ``umi1_mean_degree`` and ``umi2_mean_degree``. The per-component degree
+    histograms are also summed into a sample-level distribution, available as
+    ``degree_distribution`` once the analysis has been post-processed.
+    """
+
+    TASK_NAME = "degree"
+
+    def __init__(self) -> None:
+        """Initialize DegreeAnalysis."""
+        self.degree_distribution: pd.DataFrame | None = None
+
+    def run_on_component_edgelist(
+        self, component: pl.LazyFrame, component_id: str
+    ) -> pd.DataFrame:
+        """Compute the node degree histogram of a single component.
+
+        Args:
+            component: the edgelist of the component.
+            component_id: the id of the component.
+
+        Returns:
+            a long-format dataframe with the columns ``component``, ``node_type``,
+            ``degree`` and ``n_nodes``.
+        """
+        logger.debug(f"Running degree analysis on component {component_id}")
+        degrees = summarize_node_degrees(component)
+        degrees.insert(0, "component", component_id)
+        return degrees
+
+    def post_process_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Sum the per-component histograms into a sample-level distribution.
+
+        The result is stored in ``degree_distribution``, with the columns
+        ``node_type``, ``degree`` and ``n_nodes``. The per-component data is
+        returned unchanged.
+
+        Args:
+            data: the per-component degree histograms of all components.
+
+        Returns:
+            the per-component degree histograms.
+        """
+        self.degree_distribution = (
+            data.groupby(["node_type", "degree"], as_index=False)["n_nodes"]
+            .sum()
+            .sort_values(["node_type", "degree"], ignore_index=True)
+        )
+        return data
+
+    def add_to_pixel_file(self, data: pd.DataFrame, pxl_file_target: PxlFile) -> None:
+        """Add the mean node degree of each component to adata.obs.
+
+        Args:
+            data: the per-component degree histograms of all components.
+            pxl_file_target: the PxlFile to add the data to.
+        """
+        logger.debug("Adding degree analysis data to PNAPixelDataset")
+        weighted = data.assign(degree_sum=data["degree"] * data["n_nodes"])
+        totals = weighted.groupby(["component", "node_type"])[
+            ["degree_sum", "n_nodes"]
+        ].sum()
+        mean_degree = (
+            (totals["degree_sum"] / totals["n_nodes"])
+            .unstack("node_type")
+            .reindex(columns=list(NODE_TYPES))
+        )
+        mean_degree.columns = [f"{node_type}_mean_degree" for node_type in NODE_TYPES]
+        mean_degree.index.name = None
+
+        adata = PNAPixelDataset.from_files(pxl_file_target).adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        adata.obs.drop(columns=list(mean_degree.columns), inplace=True, errors="ignore")
+        adata.obs = adata.obs.join(mean_degree)
+        with PixelFileWriter(pxl_file_target.path) as writer:
+            writer.write_adata(adata)
+
+    def parameters(self) -> dict[str, typing.Any]:
+        """Return the parameters of the analysis, which has none."""
+        return {self.TASK_NAME: {}}

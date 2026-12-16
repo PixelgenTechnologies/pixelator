@@ -7,6 +7,7 @@ import logging
 from pathlib import Path
 
 import click
+import pandas as pd
 
 from pixelator.common.utils import (
     create_output_stage_dir,
@@ -20,9 +21,14 @@ from pixelator.pna import read
 from pixelator.pna.analysis.analysis import (
     ProximityAnalysis,
 )
-from pixelator.pna.analysis.graph_noise_analysis import KcoreAnalysis, SvdAnalysis
+from pixelator.pna.analysis.graph_noise_analysis import (
+    DegreeAnalysis,
+    KcoreAnalysis,
+    SvdAnalysis,
+)
 from pixelator.pna.analysis.report import (
     AnalysisSampleReport,
+    DegreeReport,
     KCoreReport,
     ProximityReport,
     SvdReport,
@@ -59,6 +65,12 @@ logger = logging.getLogger(__name__)
     help="Compute k-core summary tables for each component",
 )
 @click.option(
+    "--compute-degree-distribution",
+    required=False,
+    is_flag=True,
+    help="Compute the umi1 and umi2 node degree distributions for each component",
+)
+@click.option(
     "--compute-svd-var-explained",
     required=False,
     is_flag=True,
@@ -80,6 +92,7 @@ def analysis(
     pxl_file,
     compute_proximity,
     compute_k_cores,
+    compute_degree_distribution,
     compute_svd_var_explained,
     svd_nbr_of_pivots,
     output,
@@ -92,6 +105,7 @@ def analysis(
         output=output,
         compute_proximity=compute_proximity,
         compute_k_cores=compute_k_cores,
+        compute_degree_distribution=compute_degree_distribution,
         compute_svd_var_explained=compute_svd_var_explained,
         svd_nbr_of_pivots=svd_nbr_of_pivots,
     )
@@ -104,6 +118,7 @@ def analysis(
         [
             compute_proximity,
             compute_k_cores,
+            compute_degree_distribution,
             compute_svd_var_explained,
         ]
     ):
@@ -118,6 +133,12 @@ def analysis(
     if compute_k_cores:
         logger.info("K-core computation is activated")
         analysis_to_run.append(KcoreAnalysis())
+
+    degree_analysis = None
+    if compute_degree_distribution:
+        logger.info("Node degree computation is activated")
+        degree_analysis = DegreeAnalysis()
+        analysis_to_run.append(degree_analysis)
 
     if compute_svd_var_explained:
         logger.info("SVD variance explained computation is activated")
@@ -144,6 +165,7 @@ def analysis(
             product_id="single-cell-pna",
             proximity=None,
             k_cores=None,
+            node_degrees=None,
             svd=None,
             status="failed",
             null_reason=exc.reason,
@@ -165,6 +187,12 @@ def analysis(
             .median()
         )
 
+    degree_report = None
+    if degree_analysis is not None:
+        degree_report = _build_degree_report(
+            degree_analysis, pxl_dataset_with_analysis.adata().obs
+        )
+
     svd_report = None
     if compute_svd_var_explained:
         svd_report = SvdReport(
@@ -179,7 +207,39 @@ def analysis(
         product_id="single-cell-pna",
         proximity=proximity_report,
         k_cores=k_cores_report,
+        node_degrees=degree_report,
         svd=svd_report,
     )
 
     report.write_json_file(metrics, indent=4)
+
+
+def _build_degree_report(
+    degree_analysis: DegreeAnalysis, obs: pd.DataFrame
+) -> DegreeReport:
+    """Build the node degree report from a finished degree analysis.
+
+    Args:
+        degree_analysis: the degree analysis, after it has been run.
+        obs: the component metadata, with the mean degree columns.
+
+    Returns:
+        the node degree report.
+    """
+    distribution = degree_analysis.degree_distribution
+    if distribution is None:
+        raise RuntimeError("The degree analysis has not been run.")
+
+    def _histogram(node_type: str) -> dict[int, int]:
+        rows = distribution[distribution["node_type"] == node_type]
+        return {
+            int(degree): int(n_nodes)
+            for degree, n_nodes in zip(rows["degree"], rows["n_nodes"])
+        }
+
+    return DegreeReport(
+        umi1_degree_distribution=_histogram("umi1"),
+        umi2_degree_distribution=_histogram("umi2"),
+        median_umi1_mean_degree=float(obs["umi1_mean_degree"].median()),
+        median_umi2_mean_degree=float(obs["umi2_mean_degree"].median()),
+    )

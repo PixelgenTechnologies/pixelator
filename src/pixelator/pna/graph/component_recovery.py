@@ -101,7 +101,7 @@ def build_pxl_file_with_components(
             logger.debug("Counting molecules")
 
             molecules_sql = n_molecules_sql(has_uei_count(pxl_connection, "edgelist"))
-            sums = pxl_connection.execute(
+            sums = pxl_connection.sql(
                 f"SELECT {molecules_sql} as uei_count FROM edgelist"
             ).pl()
 

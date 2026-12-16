@@ -308,7 +308,7 @@ def write_hive_partitioned_edgelist_without_out_of_size_bound_components(
             COPY edgelist TO '{duckdb_escape_literal(hive_partitioned_edgelist_path)}'
             (FORMAT PARQUET, PARTITION_BY (component), OVERWRITE_OR_IGNORE)
         """)
-        discard_sizes = conn.execute("SELECT * FROM discarded_components").pl()
+        discard_sizes = conn.sql("SELECT * FROM discarded_components").pl()
     return hive_partitioned_edgelist_path, discard_sizes
 
 
@@ -334,21 +334,21 @@ def find_clashing_umis(
     with connect_duckdb() as con:
         con.read_parquet(str(input_file)).create_view("edgelist")
 
-        umi1_clashes = con.execute("""
+        umi1_clashes = con.sql("""
             SELECT umi1 AS umi
             FROM edgelist
             GROUP BY umi1
             HAVING COUNT(DISTINCT marker_1) > 1
         """).pl()
 
-        umi2_clashes = con.execute("""
+        umi2_clashes = con.sql("""
             SELECT umi2 AS umi
             FROM edgelist
             GROUP BY umi2
             HAVING COUNT(DISTINCT marker_2) > 1
         """).pl()
 
-        umi1_umi2_clashes = con.execute("""
+        umi1_umi2_clashes = con.sql("""
             SELECT DISTINCT umi
             FROM (
                 SELECT umi1 AS umi FROM edgelist
@@ -390,7 +390,7 @@ def remove_umis(
         # Unlike EXCLUDE, a COLUMNS lambda does not fail on missing columns.
         con.execute(f"""
             CREATE VIEW edgelist AS
-            SELECT COLUMNS(c -> c NOT IN ({excluded}))
+            SELECT COLUMNS(lambda c : c NOT IN ({excluded}))
             FROM input_edgelist
         """)
         umis_to_remove_df = umis_to_remove.to_frame()
@@ -568,7 +568,7 @@ def create_component_size_data_frame(
         of distinct UMIs in that component (counting both ``umi1`` and ``umi2``).
     """
     with connect_duckdb() as con:
-        component_sizes = con.execute(
+        component_sizes = con.sql(
             """
             SELECT
                 component,
@@ -579,7 +579,7 @@ def create_component_size_data_frame(
             FROM read_parquet($input)
             GROUP BY component
             """,
-            {"input": str(input_edgelist_path)},
+            params={"input": str(input_edgelist_path)},
         ).pl()
     return component_sizes
 

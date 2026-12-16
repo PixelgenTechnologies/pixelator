@@ -448,31 +448,17 @@ wheels = [
 
 [[package]]
 name = "duckdb"
-version = "1.5.4"
+version = "2.0.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/31/29/9bad86ed7aa812d8c822a27c15c355b6d5423b991feeec86ed18027b6daa/duckdb-1.5.4.tar.gz", hash = "sha256:f9e32f1cdd106793d79d190186bed9e75289d51e68bd9174e47c04bffedeab6f", size = 18046634, upload-time = "2026-06-17T10:48:52.499Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/d8/ebb8ff07c617d1a8c25e7f7718a6955d2d5f7e539ec5219be1da478c0a42/duckdb-2.0.1.tar.gz", hash = "sha256:5b3f493140e35b75298ee0fc606d98e3065e8601e64fe81b09326de7a6fd68e0", size = 16997227, upload-time = "2026-11-20T13:35:52.22Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c8/f2/e2f4b477ae3a3b40e8b5f429832e48edb62ed9da99807cc4902e157e5646/duckdb-1.5.4-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:291a9e7502551170af989ff63139a7a49e99d68edbc5ef5017ac27541fe54c65", size = 32708876, upload-time = "2026-06-17T10:48:01.527Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/2b/b698d82a5e1e30b6a05748d72045f672994c6b22f4f0f8423523608b991f/duckdb-1.5.4-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:83e8c089bbb756ca4471d8b05943b80a106058697cf00615e70423106bb783bc", size = 17346125, upload-time = "2026-06-17T10:48:04.035Z" },
-    { url = "https://files.pythonhosted.org/packages/71/75/37e13f39268eaf34864453b3a039c4a1ff0b088d3eae45a4289b41c98c1b/duckdb-1.5.4-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:ff96d2a342b200e1ec6f1f19986c77f4ac16a49b6112f71c5b763989203a9d60", size = 15488133, upload-time = "2026-06-17T10:48:06.312Z" },
-    { url = "https://files.pythonhosted.org/packages/cc/59/2d082af578f689231798245b54562c61416e49049b0bda81a06c56a4b53e/duckdb-1.5.4-cp312-cp312-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8f935ef210ab00bc94bb1e3052697adaa36bb0ce7bdfeda8b0f34e2ff1643870", size = 19367895, upload-time = "2026-06-17T10:48:08.59Z" },
-    { url = "https://files.pythonhosted.org/packages/52/2b/55c34d2863a76ca824ef8274691e84240b4ff1acde3d231709e82557c240/duckdb-1.5.4-cp312-cp312-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:0cda263d8c20addb8d4f95464787cbe0af1144f7ab7e21db3709fb826ee01725", size = 21486499, upload-time = "2026-06-17T10:48:10.963Z" },
-    { url = "https://files.pythonhosted.org/packages/cf/30/ade5952b8182fac86fab43b95ebe3836e66381d0ad64eb1e54bd8207c988/duckdb-1.5.4-cp312-cp312-win_amd64.whl", hash = "sha256:266c7c909558ce7377f57d082cee408aadebdd9111be017558ca54e44a031037", size = 13147934, upload-time = "2026-06-17T10:48:13.061Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/00/278f0f70e25b9911afe2fd227b9460f2e6d76177f0dcc03f7f1454afefa5/duckdb-1.5.4-cp312-cp312-win_arm64.whl", hash = "sha256:f14e79a006341f29ee5a2692a24dac5114e77533d579c57ec39124adf0135033", size = 13965235, upload-time = "2026-06-17T10:48:15.782Z" },
-    { url = "https://files.pythonhosted.org/packages/da/69/3fcb34e523a9bad1f0557a6c7691a71ba66c43a05e5be9ee96a9a841ed65/duckdb-1.5.4-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:42a612e67d64450b446eb69695290d460713eef46e0f64467ab9dfe96264ee05", size = 32708366, upload-time = "2026-06-17T10:48:18.084Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/5f/bff5054c2c1d65decab36aa6296621e51a2a575a9f250db7ab9b83a325d6/duckdb-1.5.4-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:3fb6f07d54ecf4d0d3c5179a2361fdddfafa14de4fc42696de4632479b703421", size = 17345735, upload-time = "2026-06-17T10:48:20.67Z" },
-    { url = "https://files.pythonhosted.org/packages/93/12/d1b2b344e9699246aada6f9de5156e708fb476e2780e5bff9b5d95fe11d9/duckdb-1.5.4-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0f32ad7e0286c1c29ab6c73b29118c86101f8eee46aae54f54d0b50916f542f6", size = 15488568, upload-time = "2026-06-17T10:48:23.038Z" },
-    { url = "https://files.pythonhosted.org/packages/c1/d1/ac56c6096e3e95da60b2c5dd5a0f0eb5540a80622e2e4f8faab893ec4e96/duckdb-1.5.4-cp313-cp313-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:698ec90bd5d5538bd5f6d212a4b61af443d240703cf45f134738535026556ea5", size = 19368184, upload-time = "2026-06-17T10:48:25.601Z" },
-    { url = "https://files.pythonhosted.org/packages/1e/0b/2ae4c3e157a19d9b4ac1f09a5dea6f93012334cc2db09f1e0c71eb99693d/duckdb-1.5.4-cp313-cp313-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:136cea7f886b78caf4035485b4b1e766e8b309e999f9e83a966f81ebb8122844", size = 21486523, upload-time = "2026-06-17T10:48:27.817Z" },
-    { url = "https://files.pythonhosted.org/packages/64/7b/c3d8d21e0d0db8faa81eeeb3a55b9932f5a0a16466cb968dc713a653d701/duckdb-1.5.4-cp313-cp313-win_amd64.whl", hash = "sha256:bd6777e8ddd74fb603a6d09766bfcff28638189f8aaa61fc0dffd9e9a4baa8e5", size = 13147807, upload-time = "2026-06-17T10:48:30.017Z" },
-    { url = "https://files.pythonhosted.org/packages/44/48/ddf8d3740e3d28582944f70d84e720b5dc28c10ec22b668a0e0bd965f2f2/duckdb-1.5.4-cp313-cp313-win_arm64.whl", hash = "sha256:73f4878a3012283024a64a1909e440aac12091ef336f671fc142f7e87449ce0c", size = 13965189, upload-time = "2026-06-17T10:48:32.251Z" },
-    { url = "https://files.pythonhosted.org/packages/62/01/67ac4cbc8e552a1e14c029b5c443d828e68f94d5d913c574f577e1db277e/duckdb-1.5.4-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:4647968629d0677bbcc2416c7aeda8685eb84e4ca15a6dbd4f82a66cfc91a532", size = 32714364, upload-time = "2026-06-17T10:48:34.724Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/0e/eb44d983fa56b175f971eea251bde284a36d26cbb93fcb68035061f54078/duckdb-1.5.4-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:e8fcef301cf68d3951ea1eb8ac4d76cea0a6f6a08f4c78fe4026fc96d217bebc", size = 17349820, upload-time = "2026-06-17T10:48:37.126Z" },
-    { url = "https://files.pythonhosted.org/packages/10/b2/b9dc7624b105d414585b8530451c1162c0b4750c0be9be2e497bb47a8a9b/duckdb-1.5.4-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:f6f39cd0dc6948dee17fd130aec55114f97a8ef6e1db519b9774087962bc5c8c", size = 15498160, upload-time = "2026-06-17T10:48:40.032Z" },
-    { url = "https://files.pythonhosted.org/packages/b7/57/61356444f6a8c62dec3c3d129abfc53f428de1d484093d1bb381db441231/duckdb-1.5.4-cp314-cp314-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:262f068158beb5943f2c618f4e54b46db8306b959f90dce956f90a89f613673d", size = 19374183, upload-time = "2026-06-17T10:48:42.698Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/f4/d5d633dd7c5138d8f7c434e6ac2553c831b7fb658494efa8d0bc73df8623/duckdb-1.5.4-cp314-cp314-manylinux_2_26_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4d2307a76d199077b0055b354e90e857479461a0d875437535dd4833172c8b6d", size = 21487202, upload-time = "2026-06-17T10:48:45.407Z" },
-    { url = "https://files.pythonhosted.org/packages/c0/26/5be13bbd5c3421dccfc1ad4ca9da4b97c5a3ddd73f66542092f3167ec52c/duckdb-1.5.4-cp314-cp314-win_amd64.whl", hash = "sha256:6dcbb81a1276bc48deb4d562bce4f8895e4fc6348750a096e30052345c6d6552", size = 13666989, upload-time = "2026-06-17T10:48:47.764Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/82/4d52f3f9f9703a226b26b80bdae3f6905aeefe5221bf1815fc93ff02ca25/duckdb-1.5.4-cp314-cp314-win_arm64.whl", hash = "sha256:0f8722346024e5d9f02b58bf7b0491a629f97fdc8a04a10e432940f471ee387a", size = 14449863, upload-time = "2026-06-17T10:48:50.18Z" },
+    { url = "https://files.pythonhosted.org/packages/04/85/8ab6983bde86459bc7cc6a9b0d6bd5eaafa5a7f73a4bb492126dc9971b68/duckdb-2.0.1-cp312-abi3-macosx_10_15_universal2.whl", hash = "sha256:4c70c88a9cfb4dc6d4b1892da39a2974e6b51b67845cc12e192a99ec4e41b211", size = 37990428, upload-time = "2026-11-20T13:35:34.134Z" },
+    { url = "https://files.pythonhosted.org/packages/03/5b/88790e943df7bb760ed6075f378e9b2792c743b0f3ce7700db15d6165e1a/duckdb-2.0.1-cp312-abi3-macosx_10_15_x86_64.whl", hash = "sha256:f9458590d4f88d3c862393e3f709c097dc61dcb68533cc895b5d91545736bed6", size = 20235203, upload-time = "2026-11-20T13:35:36.724Z" },
+    { url = "https://files.pythonhosted.org/packages/88/f3/3c0a8de9668307610439dab9c113f067252b4b2b35288409ebfb7c7478bb/duckdb-2.0.1-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:68ff6c4ff3dda16762019db0591ee775954094c266f99e16212884a4e656009d", size = 18043168, upload-time = "2026-11-20T13:35:39.62Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/d2/65e72713f60b02d93798f012faedf364e9cbc5e6b7ef123392872f779dfe/duckdb-2.0.1-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ba06918b64d4061bd9ed722dc10adf66f9a10f96426e2403db93a36f590ba3dc", size = 22209956, upload-time = "2026-11-20T13:35:42.236Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/3e/da0560077b09e964a42c9e4ec735610aaf24e8f010aa46d33c3ef62760e1/duckdb-2.0.1-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:39ffeb136abed770a496e5592a464f18a07b1543e7ddb1ff6453215e179f1647", size = 24944619, upload-time = "2026-11-20T13:35:45.136Z" },
+    { url = "https://files.pythonhosted.org/packages/64/24/ef16dd65e70af5d8f8ea23a948f69354a86a13f47b8727a9c1d084e1fd67/duckdb-2.0.1-cp312-abi3-win_amd64.whl", hash = "sha256:67a7dab509897ec1f1d46283783edb8fdc005f02fde6e263fb77a8a3bf7f1b85", size = 16139439, upload-time = "2026-11-20T13:35:47.651Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/3c/91080f5428794a647be62f18eb74e8592c08a23c566ec5eb3f7f7daafcc7/duckdb-2.0.1-cp312-abi3-win_arm64.whl", hash = "sha256:c73e8f28853c66d0590ec1bd35ee6ef837ccd50fa4b429149f79ec57e0f0556a", size = 15783028, upload-time = "2026-11-20T13:35:49.872Z" },
 ]
 
 [[package]]
@@ -506,11 +492,11 @@ sparse = [
 
 [[package]]
 name = "filelock"
-version = "4.2.10"
+version = "4.6.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/a1/cf/05bcdacabdc0aec7dc8e19d76281bd82325df62dae3b6430e9ba57397689/filelock-4.2.10.tar.gz", hash = "sha256:fcc3c0cb8bfe7f4b3bb0e231c04b15dbad068cb3c2515f343d8fde4dce93bd5d", size = 670595, upload-time = "2026-11-09T18:58:00.54Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/44/5d37914469482422d81588e1fa7b887f4ce7766bff6cae20fa3c954f306e/filelock-4.6.1.tar.gz", hash = "sha256:b72b07931ad7e6033dd8c056d539727a97ada691de0b78cdc4c6cdc917fcc5c0", size = 771746, upload-time = "2026-12-15T00:35:53.187Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/90/5d0096a325aa0f83ba7a3968bfb485b67e32c947bdf9cd0fcb4b485be718/filelock-4.2.10-py3-none-any.whl", hash = "sha256:9479aaeb4db20b5a53e3da28493edd24720b66b8a0b84030aa56ccdf243d6857", size = 218040, upload-time = "2026-11-09T18:57:59.088Z" },
+    { url = "https://files.pythonhosted.org/packages/27/2d/cbdad25dc8ade52160e1fae87031eec54e819efe1e8d2ea59e7c48428c22/filelock-4.6.1-py3-none-any.whl", hash = "sha256:0f1ee9110f1af1516e3261b747b6b0e37329f441130399837c305e1d1344a091", size = 250431, upload-time = "2026-12-15T00:35:51.727Z" },
 ]
 
 [[package]]
@@ -1528,12 +1514,12 @@ docs = [
 requires-dist = [
     { name = "anndata", specifier = ">=0.8.0" },
     { name = "click", specifier = "<8.3" },
-    { name = "duckdb", specifier = ">=1.4.2,<2" },
+    { name = "duckdb", specifier = ">=2.0.1,<3" },
     { name = "graspologic-native", specifier = ">=1.2.4,<2" },
     { name = "numba", specifier = ">=0.56.4" },
     { name = "numpy", specifier = ">=2.0.0,<3.0.0" },
     { name = "pandas", specifier = ">=2.0.0,<3.0.0" },
-    { name = "pixelgen-pixelator-core", specifier = ">=3.0.0,<4" },
+    { name = "pixelgen-pixelator-core", specifier = ">=4.0.0,<5" },
     { name = "polars", specifier = ">=1.0.0,<2.0.0" },
     { name = "pyarrow", specifier = ">=14" },
     { name = "pydantic", specifier = ">=2.12.4,<3.0" },
@@ -1574,24 +1560,24 @@ docs = [
 
 [[package]]
 name = "pixelgen-pixelator-core"
-version = "3.0.0"
+version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/ee/9a22b5b4a44ab32ebd1beaf26094a10902981ddb61cd976fc0f7961dde9e/pixelgen_pixelator_core-3.0.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:857ea1b4494daedbf8760b517605cd378fdaa6121c1dcd1c81433135b77f357e", size = 4101082, upload-time = "2026-11-26T14:31:41.385Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/82/442a908bbbbddb0e09486f1594894fa158e0c0d98a6a807eedc8d3d28569/pixelgen_pixelator_core-3.0.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:07df52e505cdfb3c1de61f192c4ebe6b4b7455196709cf24fedfa681d7fec165", size = 3736853, upload-time = "2026-11-26T14:31:43.215Z" },
-    { url = "https://files.pythonhosted.org/packages/a2/86/7f3c6c00272254e9553c8088d3943905e85e5d0210806db62bf4979783f2/pixelgen_pixelator_core-3.0.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:c437d3ae03becee5332d55939176d22c74ce46df405b6922826201aea94c3780", size = 4092966, upload-time = "2026-11-26T14:31:44.844Z" },
-    { url = "https://files.pythonhosted.org/packages/d2/05/a1f95989b793941877ecaae3d4c25ec40a4d60a57ae223085589f7ef1fe2/pixelgen_pixelator_core-3.0.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:c56cc1fd3fe95ec44f5873e5167a7cd931c9d265bb533ff20c0ed777bebb0e7a", size = 4356779, upload-time = "2026-11-26T14:31:46.777Z" },
-    { url = "https://files.pythonhosted.org/packages/40/c9/c8dc44a02dd705ab73e4f36575bb9174f2cf9af5bd6018f28e1e0cde455c/pixelgen_pixelator_core-3.0.0-cp312-cp312-win_amd64.whl", hash = "sha256:e8667fbe3e33ee203debbb449d28667eb419ce3d75043b095e092682c74e87ce", size = 4138417, upload-time = "2026-11-26T14:31:48.416Z" },
-    { url = "https://files.pythonhosted.org/packages/c5/8f/03acd7803871e9e37552d6fd81bf7cedb8be189cb4b013403b971c123cf6/pixelgen_pixelator_core-3.0.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:55cd700c361c4136089eeed9c631026dce6afb00dd5c6c37fa2f2345ad63d89a", size = 4101597, upload-time = "2026-11-26T14:31:50.356Z" },
-    { url = "https://files.pythonhosted.org/packages/d5/7a/e3d1a874987f2a96e1c561a8f05b07a6ee4614271537b1c0acd8ce37b27c/pixelgen_pixelator_core-3.0.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:96410960c39153db52d48d1abe2f52c1f3c1f3ae3122db52f303aaa85cdb82ec", size = 3737012, upload-time = "2026-11-26T14:31:52.194Z" },
-    { url = "https://files.pythonhosted.org/packages/42/f7/4704f6e61847edff4f5e313e9c53a7b89465cfd8259e4939b9bfe7bf4050/pixelgen_pixelator_core-3.0.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:4ee2aa4fa57d65ba3533f570c34a88d7f65bcf96051a18fcc4159f2b20913217", size = 4092564, upload-time = "2026-11-26T14:31:53.994Z" },
-    { url = "https://files.pythonhosted.org/packages/e2/a2/93bc3fa47a553438114c53951e3a2f1867c7a9b5cc28243d4c19fe84ee64/pixelgen_pixelator_core-3.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:eea13d0189baaa429e2510db884efe0618e63b1247e0b92d4b31eb448df89f76", size = 4356590, upload-time = "2026-11-26T14:31:55.712Z" },
-    { url = "https://files.pythonhosted.org/packages/39/73/84bb5ab8e1868ac3952a14bd69ca1b002c7f8fcbcd61b90ed585c0169729/pixelgen_pixelator_core-3.0.0-cp313-cp313-win_amd64.whl", hash = "sha256:a725ac5e886fab9e605415b3759b8947e5fc70fa259eef7a23664355f213138c", size = 4138146, upload-time = "2026-11-26T14:31:57.426Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/c5/849a9b7c477c5e05bf9a6dc1998a5d66db6c2e6503c1af77078d31d9c8a0/pixelgen_pixelator_core-3.0.0-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:9c0958dd9131272efe9e3d304c13d01984cbd14c1fec6c1d775274b863139729", size = 4100799, upload-time = "2026-11-26T14:31:59.211Z" },
-    { url = "https://files.pythonhosted.org/packages/35/7e/7237cfed24a70a9d4196169081610c697ab3ca7428040869f74f889d0b37/pixelgen_pixelator_core-3.0.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:2d7ec9a36c77d863085fc7be02efcdfb9abddfb926755250b3bc5a63ed739bca", size = 3736023, upload-time = "2026-11-26T14:32:00.942Z" },
-    { url = "https://files.pythonhosted.org/packages/40/e0/08f289da173058648d0d90a83617e706a9cf440e1a9ce0a9289d10bc10e5/pixelgen_pixelator_core-3.0.0-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:b77b24f2e85bd52471b8a71d003d61d3850de46b37eb3229c6a598b6e297036e", size = 4092457, upload-time = "2026-11-26T14:32:02.791Z" },
-    { url = "https://files.pythonhosted.org/packages/2e/d3/9c37713053037371a646105bbc5913e0ee69029f021bd44aa23681e04a6d/pixelgen_pixelator_core-3.0.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:f9f596b11e13caef69020f7315f0a994dfcd5e756805f4047bb47f73874019ea", size = 4355945, upload-time = "2026-11-26T14:32:04.398Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/d6/74ceeb0160aaaca90f57c8d0911c966d1a60317a961e2de03d3d9ccf5b2e/pixelgen_pixelator_core-3.0.0-cp314-cp314-win_amd64.whl", hash = "sha256:800212542bcdb09eb1cfbc14083aa7c88a029eadf6f6f65b349f70e76d306393", size = 4137453, upload-time = "2026-11-26T14:32:05.995Z" },
+    { url = "https://files.pythonhosted.org/packages/38/22/064229ee963667a6ddb8bda62698eb357cf2a8c99e5490991f18f1004bf9/pixelgen_pixelator_core-4.0.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:92b0b9924d9af1221d8837cf44956afb7540c5dceee2750b2ee20da179920d54", size = 4108918, upload-time = "2026-12-14T10:10:45.191Z" },
+    { url = "https://files.pythonhosted.org/packages/4c/b9/bd827983cf8673d3ba3a0846e71df957a5a7c1a831055ce17289f6eccfbd/pixelgen_pixelator_core-4.0.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:322b78321eda245439924be2608da9e251b53da183dfb48c97da446f1c4677a3", size = 3745950, upload-time = "2026-12-14T10:10:46.705Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/04/e369d2109a1b5ca1422bad91bd355046da1927a6b0d331e64de05adee00c/pixelgen_pixelator_core-4.0.0-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:2903f9e0983d27520beb6016c324d37c1b8ab81a29d08d831405978d70da724d", size = 4100254, upload-time = "2026-12-14T10:10:48.023Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/76/e5b1d091f9b10f5ac45203ce0d3bda971d5653874a12260eba665b0ecb9b/pixelgen_pixelator_core-4.0.0-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:bc2df42523c11beb8750f5d6213f2cdcdeb385a7245bc9b6fe8f1a70b080045c", size = 4369379, upload-time = "2026-12-14T10:10:49.316Z" },
+    { url = "https://files.pythonhosted.org/packages/90/27/fcc50acbaf60dd6132d0c9383306e1aff3c0960b46f9472a991ac0a13f6f/pixelgen_pixelator_core-4.0.0-cp312-cp312-win_amd64.whl", hash = "sha256:4a6305398ec0122ff99770a1795c4af63cbe77948d2209450721b3eb930617ac", size = 4144430, upload-time = "2026-12-14T10:10:51.23Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/59/04cb5065b274026358ca3ebf69943d125446352e2efe1c7c2f16137c1e82/pixelgen_pixelator_core-4.0.0-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:d3cf2e2a10d8fcc9339452df8df81b4fbc0fa9d77e196a5ef4ee65ee7dc23d2b", size = 4108722, upload-time = "2026-12-14T10:10:52.647Z" },
+    { url = "https://files.pythonhosted.org/packages/67/6d/416792b57af541cf19c8805aed38299f4db44a5201937e6bf4fe1019e321/pixelgen_pixelator_core-4.0.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:ba0a20ef8f2e1d1b59645e76bee0720f101aee327211b11573334b6559be7a92", size = 3746182, upload-time = "2026-12-14T10:10:54.05Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/4d/496da464c226080f066fabdcd89084a4395cd3bf6529a67e32fbae65104f/pixelgen_pixelator_core-4.0.0-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:feba41c7b695ae1d728a452b6c3447d7f641badf3f405958f5a5e03f55dfdc55", size = 4100461, upload-time = "2026-12-14T10:10:55.723Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/b1/52f3d0ba10a9cf0a8dce82e308bc7e2fb54c962849a00cd2938b2376dc4b/pixelgen_pixelator_core-4.0.0-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:2fd005da622d276b263086cb0fe25b14d81f96f24924b53919efe2f15d23e7e8", size = 4369065, upload-time = "2026-12-14T10:10:57.14Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/0d/86fce90aa6c08cd8ac28683a2d5ad062abc771bc9abb77d592af533ad8ac/pixelgen_pixelator_core-4.0.0-cp313-cp313-win_amd64.whl", hash = "sha256:1f6ce0af94408c872ea51f54f6b66ca16998a9c9764e8b651aa7482e713b0fd8", size = 4143832, upload-time = "2026-12-14T10:10:58.426Z" },
+    { url = "https://files.pythonhosted.org/packages/4d/d0/05d7d058e4437142d29b7075f9abb8e59a8d326e1f938926125637a6346e/pixelgen_pixelator_core-4.0.0-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:cb2c85fc2d0f498152136084ddb64f54f3ac3aa237ec5f4696fa13609e3b4fb3", size = 4108711, upload-time = "2026-12-14T10:10:59.926Z" },
+    { url = "https://files.pythonhosted.org/packages/82/ba/0515cf4c6563ad56844fa147fed951b31d3c0cd964d7827766ec8edc2a9c/pixelgen_pixelator_core-4.0.0-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:54bbe8778039244c179b3473b9615a800ea47d8931600cd45b1ad410d6387494", size = 3745589, upload-time = "2026-12-14T10:11:01.441Z" },
+    { url = "https://files.pythonhosted.org/packages/ce/ce/a2427b9790437966437dfef32947b83558200cf149454e6a90d83f6adb6b/pixelgen_pixelator_core-4.0.0-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:8dd03c73e9be01cc346dab636d5454d4a5be4afd9f1237d99c1fda6a1f1ee511", size = 4098482, upload-time = "2026-12-14T10:11:02.849Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/54/38199b9f473b602be81eae272c4dfbc75a50074682fb287997e748b664c7/pixelgen_pixelator_core-4.0.0-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:9b48699667f965138457fc8eaf1451152b98a4a9d925d10e007b71a4ec3170e7", size = 4368304, upload-time = "2026-12-14T10:11:04.258Z" },
+    { url = "https://files.pythonhosted.org/packages/99/ff/87e6f4918dab2acdea0ecd12fc36637ca24cb60b1ee7f3b7022acd3feef6/pixelgen_pixelator_core-4.0.0-cp314-cp314-win_amd64.whl", hash = "sha256:32b2d2b7b766dca01d2014c2acdecbc3d0b91eb9fb43746425d691c456055ec5", size = 4143291, upload-time = "2026-12-14T10:11:05.647Z" },
 ]
 
 [[package]]
@@ -2336,11 +2322,11 @@ wheels = [
 
 [[package]]
 name = "semver"
-version = "3.0.4"
+version = "3.2.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/72/d1/d3159231aec234a59dd7d601e9dd9fe96f3afff15efd33c1070019b26132/semver-3.0.4.tar.gz", hash = "sha256:afc7d8c584a5ed0a11033af086e8af226a9c0b206f313e0301f8dd7b6b589602", size = 269730, upload-time = "2025-01-24T13:19:27.617Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/4c/2a055b8b795e8df3c21f72a2a2ba0fb5e3b740d70d271add8738f1c67036/semver-3.2.1.tar.gz", hash = "sha256:0758c6e930eaa92d1fa6522cdfaed9f1d7d960e969e690a9438bbcf87fbe8cde", size = 298720, upload-time = "2026-12-06T07:29:12.889Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a6/24/4d91e05817e92e3a61c8a21e08fd0f390f5301f1c448b137c57c4bc6e543/semver-3.0.4-py3-none-any.whl", hash = "sha256:9c824d87ba7f7ab4a1890799cec8596f15c1241cb473404ea1cb0c55e4b04746", size = 17912, upload-time = "2025-01-24T13:19:24.949Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/13/2c23d0ff6afa5e70478bf372a5e2e6289aafb45d9719c4bdaaf5763d25c1/semver-3.2.1-py3-none-any.whl", hash = "sha256:51f2a9e3d7104549ee62a6e8951a9bcec81d4b9b99b4525b268ce2d42f137278", size = 20346, upload-time = "2026-12-06T07:29:11.247Z" },
 ]
 
 [[package]]
@@ -2387,23 +2373,23 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version < '3.13'" },
-    { name = "babel", marker = "python_full_version < '3.13'" },
-    { name = "colorama", marker = "python_full_version < '3.13' and sys_platform == 'win32'" },
-    { name = "docutils", marker = "python_full_version < '3.13'" },
-    { name = "imagesize", marker = "python_full_version < '3.13'" },
-    { name = "jinja2", marker = "python_full_version < '3.13'" },
-    { name = "packaging", marker = "python_full_version < '3.13'" },
-    { name = "pygments", marker = "python_full_version < '3.13'" },
-    { name = "requests", marker = "python_full_version < '3.13'" },
-    { name = "roman-numerals", marker = "python_full_version < '3.13'" },
-    { name = "snowballstemmer", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version < '3.13'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version < '3.13'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "docutils" },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fc/73/567727fc8c8d85bc3adc88a246e12937cfda8d565cf1d80e85bceaa61fe5/sphinx-9.1.1.tar.gz", hash = "sha256:48b627f02908f22c601b3ba9c7b17265b4f315dd05c8bc64cd4da41183f44fbc", size = 8725638, upload-time = "2026-10-20T00:41:13.96Z" }
 wheels = [
@@ -2418,23 +2404,23 @@ resolution-markers = [
     "python_full_version >= '3.13'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version >= '3.13'" },
-    { name = "babel", marker = "python_full_version >= '3.13'" },
-    { name = "colorama", marker = "python_full_version >= '3.13' and sys_platform == 'win32'" },
-    { name = "docutils", marker = "python_full_version >= '3.13'" },
-    { name = "imagesize", marker = "python_full_version >= '3.13'" },
-    { name = "jinja2", marker = "python_full_version >= '3.13'" },
-    { name = "packaging", marker = "python_full_version >= '3.13'" },
-    { name = "pygments", marker = "python_full_version >= '3.13'" },
-    { name = "requests", marker = "python_full_version >= '3.13'" },
-    { name = "roman-numerals", marker = "python_full_version >= '3.13'" },
-    { name = "snowballstemmer", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version >= '3.13'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version >= '3.13'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "docutils" },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/64/d4/413466f0be8b1cb0e3e43893a148b96d7462d0923d82b4166b21afc5f30c/sphinx-9.2.0.tar.gz", hash = "sha256:90470459f3cab15d9dfed146c71cf77694b0445df17b2e0e69059cb9f7fc9ee4", size = 8782438, upload-time = "2026-10-21T00:05:15.019Z" }
 wheels = [

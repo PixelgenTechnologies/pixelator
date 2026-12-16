@@ -13,6 +13,7 @@ from click.testing import CliRunner
 from pixelator import cli
 from pixelator.common.utils import get_sample_name
 from pixelator.pna import read
+from pixelator.pna.pixeldataset.io import PxlFile
 from tests.pna.sample_calling.synthetic_data import (
     ENRICHMENT_THRESHOLD,
     N_CELLS,
@@ -110,3 +111,81 @@ def test_runs_ok(synthetic_hashed_pxl, synthetic_samplesheet):
             pxl = read(output)
             total_components += pxl.adata().obs.shape[0]
         assert total_components == N_CELLS
+
+
+def test_memory_limit_reaches_duckdb(
+    synthetic_hashed_pxl, synthetic_samplesheet, monkeypatch
+):
+    """--memory is a soft DuckDB limit, applied to the connections that write the outputs."""
+    seen = []
+
+    import pixelator.pna.sample_calling as sample_calling_module
+
+    original_close = sample_calling_module.PixelFileWriter.close
+
+    def recording_close(self):
+        # Read the setting off the connection that wrote the output, before it closes.
+        seen.append(
+            self.get_connection()
+            .execute("SELECT current_setting('memory_limit')")
+            .fetchone()[0]
+        )
+        original_close(self)
+
+    monkeypatch.setattr(sample_calling_module.PixelFileWriter, "close", recording_close)
+
+    runner = CliRunner()
+    with tempfile.TemporaryDirectory() as d:
+        cmd = runner.invoke(
+            cli.main_cli,
+            [
+                "single-cell-pna",
+                "sample-calling",
+                str(synthetic_hashed_pxl),
+                "--samplesheet",
+                str(synthetic_samplesheet),
+                "--remove-incompatible",
+                "--output",
+                d,
+                "--memory",
+                "2G",
+            ],
+        )
+
+    assert cmd.exit_code == 0, cmd.output
+    # 2G is 2000000000 bytes, which init_duckdb_conn expresses as 2000 MiB.
+    # One output file is written per sample, plus one for undetermined.
+    assert seen == ["1.9 GiB"] * (len(SAMPLE_NAMES) + 1)
+
+
+def test_writes_null_pxl_for_sample_without_components(
+    synthetic_hashed_pxl, synthetic_samplesheet, tmp_path
+):
+    """A samplesheet sample that gets no components still gets a null pxl file."""
+    samplesheet = tmp_path / "samplesheet.csv"
+    # Hash index 9 has no hashing antibodies on the panel, so no components.
+    samplesheet.write_text(synthetic_samplesheet.read_text() + f"{POOL_NAME},Empty,9\n")
+    out = tmp_path / "out"
+    args = [
+        "single-cell-pna",
+        "sample-calling",
+        str(synthetic_hashed_pxl),
+        "--samplesheet",
+        str(samplesheet),
+        "--output",
+        str(out),
+    ]
+    cmd = CliRunner().invoke(cli.main_cli, args)
+    assert cmd.exit_code == 0, cmd.output
+
+    out_dir = out / "sample_calling"
+    outputs = {get_sample_name(p) for p in out_dir.glob("*.dehashed.pxl")}
+    assert outputs == {*SAMPLE_NAMES, "Empty"}
+
+    empty_pxl = PxlFile(out_dir / "Empty.dehashed.pxl")
+    assert empty_pxl.is_null_file()
+    assert "Empty" in empty_pxl.null_reason()
+    assert (out_dir / "Empty.meta.json").is_file()
+    report = json.loads((out_dir / "Empty.report.json").read_text())
+    assert report["status"] == "failed"
+    assert report["number_of_components"] == 0

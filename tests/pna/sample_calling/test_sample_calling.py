@@ -418,6 +418,50 @@ def test_sample_calling(synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_pat
             )
 
 
+def test_sample_calling_closes_viewer_session_before_opening_writer(
+    synthetic_hashed_pxl, synthetic_hashing_mapping, tmp_path, monkeypatch
+):
+    """The input viewer session must be closed before PixelFileWriter opens."""
+    from pixelator.pna.pixeldataset.io.pixel_data_viewer import PixelDataViewerSession
+
+    open_sessions = 0
+    sessions_open_when_writer_opened: list[int] = []
+
+    original_init = PixelDataViewerSession.__init__
+    original_close = PixelDataViewerSession.close
+    original_writer_open = PixelFileWriter.open
+
+    def tracking_init(self, *args, **kwargs):
+        nonlocal open_sessions
+        original_init(self, *args, **kwargs)
+        open_sessions += 1
+
+    def tracking_close(self):
+        nonlocal open_sessions
+        if self._connection is not None:
+            open_sessions -= 1
+        original_close(self)
+
+    def tracking_writer_open(self):
+        sessions_open_when_writer_opened.append(open_sessions)
+        original_writer_open(self)
+
+    monkeypatch.setattr(PixelDataViewerSession, "__init__", tracking_init)
+    monkeypatch.setattr(PixelDataViewerSession, "close", tracking_close)
+    monkeypatch.setattr(PixelFileWriter, "open", tracking_writer_open)
+
+    pxl = read(synthetic_hashed_pxl)
+    sample_calling(
+        input_pxl=pxl,
+        hashing_antibody_mapping=synthetic_hashing_mapping,
+        output_folder=tmp_path,
+        remove_incompatible=False,
+    )
+
+    assert len(sessions_open_when_writer_opened) == len(SAMPLE_NAMES) + 1
+    assert sessions_open_when_writer_opened == [0] * (len(SAMPLE_NAMES) + 1)
+
+
 def test_sample_calling_does_not_strip_suffix_from_non_hash_markers(
     tmp_path: Path,
 ):

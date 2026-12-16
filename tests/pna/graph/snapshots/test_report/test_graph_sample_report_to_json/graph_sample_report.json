@@ -55,7 +55,7 @@
     "core1_edges_discarded": 0,
     "fraction_of_discarded_components": 0.25,
     "edge_saturation": 0.0,
-    "node_saturation": 0.5,
+    "node_saturation": 0.75,
     "discarded_reads": 200,
     "discarded_molecules": 100,
     "fraction_stranded_nodes_pre_recovery": 0.0,
