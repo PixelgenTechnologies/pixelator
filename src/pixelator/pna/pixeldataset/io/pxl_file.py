@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 
-from pixelator.common.duckdb_utils import connect_duckdb
+from pixelator.common.duckdb_utils import connect_duckdb, duckdb_escape_literal
 from pixelator.common.exceptions import PixelatorBaseException
 from pixelator.pna.config.panel import PNAAntibodyPanel
 from pixelator.pna.config.panel.tables import read_panel_table_frames
@@ -39,6 +39,9 @@ PXL_FILE_OTHER_TABLES = ["edgelist", "metadata", "layouts", "proximity"]
 # obsm keys computed from X on read. They are never stored, as they would go stale
 # whenever X is rebuilt.
 DERIVED_OBSM_KEYS = frozenset({"clr", "log1p"})
+
+# The name a pxl file is attached under by connect_pxl_file.
+_PXL_DATABASE = "pxl"
 
 
 class NullPxlFileError(PixelatorBaseException):
@@ -68,15 +71,16 @@ class NullPxlFileError(PixelatorBaseException):
 
 
 class UnsafePxlFileError(PixelatorBaseException, ValueError):
-    """Raised when a pxl file defines views or macros.
+    """Raised when a pxl file defines views, macros or triggers.
 
-    A pxl file stores its data in tables. A view or macro in it is SQL written by
-    whoever made the file, and DuckDB would run it with the reader's access to
-    local files, so such a file is refused before any of its objects is read.
+    A pxl file stores its data in tables. A view, macro or trigger in it is SQL
+    written by whoever made the file, and DuckDB would run it with the user's
+    access to local files, so such a file is refused before any of its objects is
+    used.
 
     Attributes:
         path: Path of the refused pxl file.
-        objects: The views and macros found in it.
+        objects: The views, macros and triggers found in it.
     """
 
     def __init__(self, path: Path, objects: list[str]) -> None:
@@ -84,13 +88,13 @@ class UnsafePxlFileError(PixelatorBaseException, ValueError):
 
         Args:
             path: Path of the refused pxl file.
-            objects: The views and macros found in it.
+            objects: The views, macros and triggers found in it.
         """
         self.path = Path(path)
         self.objects = objects
         super().__init__(
-            f"{self.path} is not a valid pxl file: it defines views or macros "
-            f"({', '.join(objects)}). Pxl files may only store tables."
+            f"{self.path} is not a valid pxl file: it defines views, macros "
+            f"or triggers ({', '.join(objects)}). Pxl files may only store tables."
         )
 
 
@@ -98,7 +102,7 @@ def check_pxl_catalogs(
     connection: duckdb.DuckDBPyConnection,
     databases: Mapping[str, Path],
 ) -> None:
-    """Refuse attached pxl files whose catalogs define views or macros.
+    """Refuse attached pxl files whose catalogs define views, macros or triggers.
 
     Checks all attached ``databases`` (``database_name -> path``) in a single
     scan of DuckDB's schema-qualified system catalog functions, avoiding one
@@ -109,8 +113,8 @@ def check_pxl_catalogs(
         databases: Mapping from attached DuckDB database name to file path.
 
     Raises:
-        UnsafePxlFileError: If any attached file defines a view or a macro,
-            reporting that offending file's path and objects.
+        UnsafePxlFileError: If any attached file defines a view, a macro or a
+            trigger, reporting that offending file's path and objects.
     """
     if not databases:
         return
@@ -129,13 +133,21 @@ def check_pxl_catalogs(
         "WHERE database_name IN (SELECT UNNEST($databases))",
         params,
     ).fetchall()
-    if not views and not macros:
+    triggers = connection.execute(
+        "SELECT database_name, schema_name, trigger_name "
+        "FROM system.main.duckdb_triggers() "
+        "WHERE database_name IN (SELECT UNNEST($databases))",
+        params,
+    ).fetchall()
+    if not views and not macros and not triggers:
         return
     offending: dict[str, list[str]] = {}
     for db_name, schema, name in views:
         offending.setdefault(db_name, []).append(f"view {schema}.{name}")
     for db_name, schema, name in macros:
         offending.setdefault(db_name, []).append(f"macro {schema}.{name}")
+    for db_name, schema, name in triggers:
+        offending.setdefault(db_name, []).append(f"trigger {schema}.{name}")
     for db_name, path in databases.items():
         if db_name in offending:
             raise UnsafePxlFileError(path, sorted(offending[db_name]))
@@ -146,7 +158,7 @@ def check_pxl_catalog(
     path: Path,
     database: str | None = None,
 ) -> None:
-    """Refuse a pxl file whose catalog defines views or macros.
+    """Refuse a pxl file whose catalog defines views, macros or triggers.
 
     Call it on the connection that will query the file, right after the file is
     opened or attached and before any of its objects is read. DuckDB loads the
@@ -160,7 +172,7 @@ def check_pxl_catalog(
             connection's main database, for a file opened directly.
 
     Raises:
-        UnsafePxlFileError: If the file defines a view or a macro.
+        UnsafePxlFileError: If the file defines a view, a macro or a trigger.
     """
     if database is not None:
         check_pxl_catalogs(connection, {database: path})
@@ -176,27 +188,49 @@ def check_pxl_catalog(
         "FROM system.main.duckdb_functions() "
         "WHERE database_name = system.main.current_database()"
     ).fetchall()
+    triggers = connection.execute(
+        "SELECT schema_name, trigger_name FROM system.main.duckdb_triggers() "
+        "WHERE database_name = system.main.current_database()"
+    ).fetchall()
     objects = [f"view {schema}.{name}" for schema, name in views]
     objects += [f"macro {schema}.{name}" for schema, name in macros]
+    objects += [f"trigger {schema}.{name}" for schema, name in triggers]
     if objects:
         raise UnsafePxlFileError(path, sorted(objects))
 
 
-def connect_pxl_file_read_only(path: Path) -> duckdb.DuckDBPyConnection:
-    """Open ``path`` read-only with external file and network access turned off.
+def connect_pxl_file(
+    path: Path, *, read_only: bool = True
+) -> duckdb.DuckDBPyConnection:
+    """Open ``path`` with access to other files and the network turned off.
+
+    The file is attached to a private in-memory database instead of being opened
+    directly. Connections that open the same file directly share one DuckDB
+    instance within a process, and turning off external access applies to the
+    whole instance: it would also lock the caller's own connections to the file,
+    and make the next connection fail when it sets the spill directory.
 
     Args:
         path: The pxl file.
+        read_only: Whether to open the file in read-only mode.
 
     Returns:
-        A connection with ``path`` as its main database.
+        A connection with ``path`` as its default database. DuckDB can still
+        access files in the spill directory.
 
     Raises:
-        UnsafePxlFileError: If the file defines a view or a macro.
+        UnsafePxlFileError: If the file defines a view, a macro or a trigger.
     """
-    connection = connect_duckdb(path, read_only=True, external_access=False)
+    connection = connect_duckdb()
     try:
-        check_pxl_catalog(connection, path)
+        options = " (READ_ONLY)" if read_only else ""
+        connection.execute(
+            f"ATTACH '{duckdb_escape_literal(path)}' AS {_PXL_DATABASE}{options}"
+        )
+        # After attaching: no file can be attached once this is off.
+        connection.execute("SET enable_external_access = false")
+        check_pxl_catalog(connection, path, database=_PXL_DATABASE)
+        connection.execute(f"USE {_PXL_DATABASE}.main")
     except BaseException:
         connection.close()
         raise
@@ -230,9 +264,9 @@ class PxlFile:
         """Check if the file is a PXL file.
 
         Raises:
-            UnsafePxlFileError: If the file defines a view or a macro.
+            UnsafePxlFileError: If the file defines a view, a macro or a trigger.
         """
-        with connect_pxl_file_read_only(self.path) as con:
+        with connect_pxl_file(self.path) as con:
             tables = con.sql("SHOW ALL TABLES").to_df()
             return len(
                 set(PXL_FILE_MANDATOR_TABLES).intersection(
@@ -243,7 +277,7 @@ class PxlFile:
     def metadata(self) -> dict:
         """Read the metadata from the PXL file."""
         try:
-            with connect_pxl_file_read_only(self.path) as con:
+            with connect_pxl_file(self.path) as con:
                 metadata = con.execute("SELECT * FROM metadata").fetchone()
                 return json.loads(metadata[0]) if metadata else {}
         except duckdb.CatalogException:
@@ -262,7 +296,7 @@ class PxlFile:
         # imported here because the legacy package imports this module
         from pixelator.pna.pixeldataset.legacy import LegacyPanelAdapter
 
-        with connect_pxl_file_read_only(self.path) as connection:
+        with connect_pxl_file(self.path) as connection:
             frames = read_panel_table_frames(connection)
             if frames is None:
                 # Files written before the panel tables existed.

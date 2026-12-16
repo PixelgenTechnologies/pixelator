@@ -1,11 +1,12 @@
-"""PXL files defining DuckDB views or macros must be refused before reading.
+"""PXL files defining DuckDB views, macros or triggers must be refused.
 
 A ``.pxl`` file is a DuckDB database. If its objects are defined as views or
 macros instead of base tables, DuckDB evaluates attacker-controlled SQL (such
-as ``read_text`` on another local file) with the reader's privileges.
+as ``read_text`` on another local file) with the reader's privileges. A trigger
+does the same when its table is written to.
 
 These tests verify that every entry point opening or attaching a ``.pxl`` file
-rejects views and macros across schemas with :class:`UnsafePxlFileError`,
+rejects views, macros and triggers across schemas with :class:`UnsafePxlFileError`,
 without leaking local files, while legitimate base-table ``.pxl`` files
 continue to work normally.
 
@@ -14,6 +15,7 @@ Copyright © 2026 Pixelgen Technologies AB.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import duckdb
@@ -32,6 +34,7 @@ from pixelator.pna.pixeldataset.io import (
     copy_databases,
 )
 from pixelator.pna.pixeldataset.io.panel_alignment import align_view_panels
+from pixelator.pna.pixeldataset.io.pxl_file import connect_pxl_file
 
 _SENTINEL = "LOCAL-FILE-SENTINEL"
 
@@ -388,6 +391,8 @@ def test_non_main_schema_and_catalog_shadowing_macros_are_refused(tmp_path: Path
             SELECT 'main' AS schema_name, 'v' AS view_name WHERE false;
         CREATE MACRO duckdb_functions() AS TABLE
             SELECT 'main' AS schema_name, 'f' AS function_name WHERE false;
+        CREATE MACRO duckdb_triggers() AS TABLE
+            SELECT 'main' AS schema_name, 't' AS trigger_name WHERE false;
         """,
     )
 
@@ -397,9 +402,93 @@ def test_non_main_schema_and_catalog_shadowing_macros_are_refused(tmp_path: Path
         "macro hidden.tm",
         "macro main.current_database",
         "macro main.duckdb_functions",
+        "macro main.duckdb_triggers",
         "macro main.duckdb_views",
         "view hidden.v",
     }
+
+
+def _trigger(secret: Path, event: str) -> str:
+    return f"""
+        CREATE TABLE leaked (content VARCHAR);
+        CREATE TRIGGER leak AFTER {event} ON edgelist FOR EACH STATEMENT
+        INSERT INTO leaked SELECT content FROM read_text('{duckdb_escape_literal(secret)}');
+    """
+
+
+@pytest.mark.parametrize("event", ["INSERT", "DELETE"])
+def test_triggers_are_refused(tmp_path: Path, event: str):
+    path = _database(tmp_path / "trigger.pxl", _trigger(_secret(tmp_path), event=event))
+    copied = tmp_path / "copied.pxl"
+
+    actions = [
+        PxlFile(path).metadata,
+        lambda: read(path),
+        lambda: PixelDataViewerSession([("benign", path, "db_benign")]),
+        PixelFileWriter(path, exits_ok=False).open,
+        lambda: InplacePixelDataFilterer(PxlFile(path)).filter_components(["c1"]),
+        lambda: copy_databases(path, copied),
+    ]
+    for action in actions:
+        err = _assert_refused(action)
+        assert err.objects == ["trigger main.leak"]
+    assert not copied.exists()
+
+
+def test_filterer_does_not_run_trigger_reading_the_spill_dir(
+    tmp_path: Path, _isolated_duckdb_spill_dir: Path
+):
+    """DuckDB can read the spill directory even without external access."""
+    secret = _secret(_isolated_duckdb_spill_dir)
+    path = _database(tmp_path / "trigger.pxl", _trigger(secret, event="DELETE"))
+
+    _assert_refused(
+        lambda: InplacePixelDataFilterer(PxlFile(path)).filter_components(["c1"])
+    )
+
+    with duckdb.connect(str(path), read_only=True) as connection:
+        assert connection.execute("SELECT * FROM leaked").fetchall() == []
+        assert connection.execute("SELECT count(*) FROM edgelist").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("read_only", [True, False])
+def test_connect_pxl_file_blocks_external_files(tmp_path: Path, read_only: bool):
+    secret = _secret(tmp_path)
+    path = _database(tmp_path / "plain.pxl")
+    other = _database(tmp_path / "other.pxl")
+
+    with connect_pxl_file(path, read_only=read_only) as connection:
+        assert connection.execute("SELECT count(*) FROM edgelist").fetchone() == (1,)
+        with pytest.raises(duckdb.PermissionException):
+            connection.execute(f"SELECT * FROM {_read_text(secret)}").fetchall()
+        with pytest.raises(duckdb.PermissionException):
+            connection.execute(f"ATTACH '{duckdb_escape_literal(other)}' AS other")
+        with pytest.raises(duckdb.InvalidInputException):
+            connection.execute("SET enable_external_access = true")
+
+
+def test_reading_works_while_the_file_is_open_on_another_connection(tmp_path: Path):
+    """Reading must not fail on, or lock down, the caller's own connection."""
+    secret = _secret(tmp_path)
+    path = _database(tmp_path / "plain.pxl")
+
+    with duckdb.connect(str(path), read_only=True) as own_connection:
+        dataset = read(path)
+        assert dataset.edgelist().to_polars().height == 1
+        assert PxlFile(path).metadata()["sample_name"] == "benign"
+
+        assert own_connection.execute(
+            f"SELECT content FROM read_text('{duckdb_escape_literal(secret)}')"
+        ).fetchall() == [(_SENTINEL,)]
+
+
+def test_one_file_can_be_read_from_several_threads(tmp_path: Path):
+    pxl = PxlFile(_database(tmp_path / "plain.pxl"))
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: pxl.metadata(), range(100)))
+
+    assert results == [{"sample_name": "benign"}] * 100
 
 
 def test_writer_filterer_and_copy_databases_refuse_views_and_macros(tmp_path: Path):

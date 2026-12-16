@@ -154,7 +154,7 @@ def copy_databases(src_db: Path, target_db: Path) -> None:
         target_db: The target PXL file.
 
     Raises:
-        UnsafePxlFileError: If the source defines a view or a macro.
+        UnsafePxlFileError: If the source defines a view, a macro or a trigger.
     """
     with connect_duckdb() as connection:
         connection.execute(

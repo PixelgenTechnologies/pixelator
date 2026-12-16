@@ -73,8 +73,8 @@ def attach_input(
         The writer's connection.
 
     Raises:
-        UnsafePxlFileError: If the input defines a view or a macro. The input
-            is detached again.
+        UnsafePxlFileError: If the input defines a view, a macro or a trigger.
+            The input is detached again.
 
     """
     con = writer.get_connection()

@@ -82,7 +82,8 @@ class PixelFileWriter:
         """Open a connection to the PXL file.
 
         Raises:
-            UnsafePxlFileError: If the existing file defines a view or a macro.
+            UnsafePxlFileError: If the existing file defines a view, a macro or a
+                trigger.
         """
         connection = init_duckdb_conn(
             path=self.path,
