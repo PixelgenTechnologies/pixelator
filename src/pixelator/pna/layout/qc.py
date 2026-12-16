@@ -214,10 +214,12 @@ def _extract_coordinates(
 ) -> np.ndarray | None:
     """Return an ``(n, d)`` float array of layout coordinates, or ``None``.
 
-    For DataFrames, only ``x``/``y``/``z`` columns whose values are all finite
-    are kept. That way a 2D layout table that still has an all-missing ``z``
-    column (for example after concatenating with 3D layouts) is evaluated in
-    2D instead of being treated as invalid.
+    For DataFrames, keep ``x``/``y``/``z`` columns that have at least one
+    finite value. An all-missing ``z`` column (for example after concatenating
+    2D and 3D layouts) is dropped so the layout is evaluated in 2D. Columns
+    with only some non-finite values are kept; callers then reject the layout
+    when any selected coordinate is non-finite, instead of silently scoring a
+    lower-dimensional slice.
     """
     if isinstance(layout, np.ndarray):
         coords = np.asarray(layout, dtype=float)
@@ -230,7 +232,7 @@ def _extract_coordinates(
         if col not in layout.columns:
             continue
         values = layout[col].to_numpy(dtype=float, copy=False)
-        if np.isfinite(values).all():
+        if np.isfinite(values).any():
             coord_cols.append(col)
     if len(coord_cols) < 2:
         return None

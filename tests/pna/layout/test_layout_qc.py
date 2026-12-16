@@ -106,6 +106,28 @@ def test_compute_layout_qc_ignores_all_missing_z_column():
     assert layout_passes_qc(metrics, coords)
 
 
+def test_compute_layout_qc_rejects_partial_non_finite_coordinates():
+    """Partially missing axes stay selected so the layout fails QC."""
+    g = _graph_from_networkx(nx.complete_graph(20))
+    rng = np.random.default_rng(4)
+    z = rng.normal(size=20)
+    z[0] = np.nan
+    coords = pd.DataFrame(
+        {
+            "x": rng.normal(size=20),
+            "y": rng.normal(size=20),
+            "z": z,
+        }
+    )
+    metrics = compute_layout_qc(g, coords)
+
+    assert np.isfinite(metrics["average_degree"])
+    assert np.isnan(metrics["kurtosis"])
+    assert np.isnan(metrics["elongation"])
+    assert np.isnan(metrics["flatness"])
+    assert not layout_passes_qc(metrics, coords)
+
+
 def test_layouts_summarize_and_filter_by_qc(
     synthetic_analysis_pxl_dataset: PNAPixelDataset,
 ):
