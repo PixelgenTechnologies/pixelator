@@ -321,7 +321,8 @@ class Layouts:
             max_flatness: Optional maximum allowed flatness.
 
         Returns:
-            A new :class:`Layouts` collection with only passing Components.
+            A new :class:`~pixelator.pna.pixeldataset.layouts.Layouts` collection
+            with only passing Components.
 
         Raises:
             ValueError: If no Component passes layout QC.
