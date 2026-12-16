@@ -364,7 +364,7 @@ def test_aggregate_respects_memory_limit(tmp_path: Path):
     n_rows = 5_000_000
     n_unique = 2_000_000
     # Cycle through n_unique keys so most rows are duplicates and the
-    # hash aggregate + ORDER BY must spill under a 200 MB cap.
+    # hash aggregate + ORDER BY must spill under a 200 MiB cap.
     idx = pl.arange(0, n_rows, eager=True)
     pl.DataFrame(
         {
@@ -375,7 +375,15 @@ def test_aggregate_respects_memory_limit(tmp_path: Path):
         }
     ).write_parquet(input_path)
 
-    aggregate_edgelist(input_path, output_path, memory_limit=200 * 1024**2, threads=2)
+    # Use a single thread to avoid intermittent multi-threaded DuckDB buffer
+    # eviction races at tight caps, and isolate spill files under tmp_path.
+    aggregate_edgelist(
+        input_path,
+        output_path,
+        memory_limit=200 * 1024**2,
+        threads=1,
+        temp_directory=tmp_path,
+    )
 
     result = pl.read_parquet(output_path)
     assert result["read_count"].sum() == n_rows

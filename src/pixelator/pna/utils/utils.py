@@ -241,8 +241,9 @@ def init_duckdb_conn(
 
     commands = []
     if memory_limit is not None:
-        commands.append(f"SET memory_limit = '{memory_limit / 10**6}MiB';")
-        logger.debug("Using DuckDB memory limit: %s MB", memory_limit / 10**6)
+        memory_limit_mib = memory_limit / 1024**2
+        commands.append(f"SET memory_limit = '{memory_limit_mib}MiB';")
+        logger.debug("Using DuckDB memory limit: %s MiB", memory_limit_mib)
     if threads is not None:
         commands.append(f"SET threads = {threads};")
         logger.debug("Using DuckDB threads limit: %s", threads)

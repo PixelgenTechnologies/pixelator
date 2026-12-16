@@ -153,9 +153,9 @@ def test_memory_limit_reaches_duckdb(
         )
 
     assert cmd.exit_code == 0, cmd.output
-    # 2G is 2000000000 bytes, which init_duckdb_conn expresses as 2000 MiB.
+    # 2G is 2000000000 bytes (~1.86 GiB, formatted by DuckDB as 1.8 GiB).
     # One output file is written per sample, plus one for undetermined.
-    assert seen == ["1.9 GiB"] * (len(SAMPLE_NAMES) + 1)
+    assert seen == ["1.8 GiB"] * (len(SAMPLE_NAMES) + 1)
 
 
 def test_writes_null_pxl_for_sample_without_components(
