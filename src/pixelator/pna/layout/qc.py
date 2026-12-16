@@ -1,30 +1,26 @@
-"""Quality control helpers for Component graph layouts.
+"""Quality control metrics for Component graph layouts.
 
 Computes layout quality metrics (average degree, node-radius excess kurtosis,
-elongation, and flatness) and filters Components that fail configured
-thresholds. Metrics match the definitions used by pixelatorR's
-``SummarizeLayoutQC`` / ``FilterCellsByLayoutQC``.
+elongation, and flatness). User-facing QC over a collection of Layouts lives
+on :class:`~pixelator.pna.pixeldataset.layouts.Layouts`
+(:meth:`~pixelator.pna.pixeldataset.layouts.Layouts.summarize_qc`,
+:meth:`~pixelator.pna.pixeldataset.layouts.Layouts.filter_by_qc`).
+
+Metrics match the definitions used by pixelatorR's ``SummarizeLayoutQC`` /
+``FilterCellsByLayoutQC``.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Mapping
 
 import numpy as np
 import pandas as pd
 
 from pixelator.common.graph import Graph
-from pixelator.common.graph.backends.protocol import (
-    DEFAULT_LAYOUT_ALGORITHM,
-    SupportedLayoutAlgorithm,
-)
 from pixelator.pna.graph import PNAGraph
-from pixelator.pna.pixeldataset import PNAPixelDataset
-
-logger = logging.getLogger(__name__)
 
 _COORD_COLUMNS = ("x", "y", "z")
 _EIGENVALUE_REL_TOL = 1e-8
@@ -213,181 +209,6 @@ def layout_passes_qc(
     return bool(passed)
 
 
-def summarize_layout_qc(
-    dataset: PNAPixelDataset,
-    *,
-    layout_algorithm: SupportedLayoutAlgorithm = DEFAULT_LAYOUT_ALGORITHM,
-    layouts: pd.DataFrame | None = None,
-    min_average_degree: float = 2.5,
-    max_kurtosis: float = 5.0,
-    max_elongation: float | None = None,
-    max_flatness: float | None = None,
-    random_seed: int | None = None,
-    **layout_kwargs,
-) -> pd.DataFrame:
-    """Summarize layout QC metrics for every Component in a dataset.
-
-    For each Component, builds the graph and evaluates QC metrics on a Layout.
-    Layout coordinates are taken from ``layouts`` when provided (for example
-    the output of :meth:`~pixelator.pna.pixeldataset.PNAPixelDataset.layouts`
-    or a stored layouts table); otherwise a Layout is computed with
-    ``layout_algorithm``.
-
-    Args:
-        dataset: Dataset whose active Components are evaluated.
-        layout_algorithm: Layout algorithm name written to the result, and
-            used to compute Layouts when ``layouts`` is not provided. When
-            ``layouts`` contains a ``layout`` column, only rows matching this
-            algorithm are used.
-        layouts: Optional Layout coordinates with at least ``component``,
-            ``x``, and ``y`` columns (``z`` optional).
-        min_average_degree: Minimum allowed average node degree.
-        max_kurtosis: Maximum allowed node-radius excess kurtosis.
-        max_elongation: Optional maximum allowed elongation.
-        max_flatness: Optional maximum allowed flatness.
-        random_seed: Seed for Layout algorithms with a stochastic element.
-        **layout_kwargs: Forwarded to the Layout algorithm when computing
-            Layouts.
-
-    Returns:
-        A DataFrame with one row per Component and columns ``component``,
-        ``layout``, ``average_degree``, ``kurtosis``, ``elongation``,
-        ``flatness``, and ``passed``.
-
-    Raises:
-        ValueError: If ``layouts`` is provided but a Component has no matching
-            Layout rows.
-    """
-    layout_by_component: dict[str, pd.DataFrame] | None = None
-    if layouts is not None:
-        layout_by_component = _layouts_by_component(layouts, layout_algorithm)
-
-    ordered_components = dataset.adata(
-        add_clr_transform=False, add_log1p_transform=False
-    ).obs.index.to_list()
-
-    rows: list[dict] = []
-    for component_id in ordered_components:
-        component = next(
-            iter(dataset.filter(components=[component_id]).edgelist().iterator())
-        )
-        graph = component.graph
-        if layout_by_component is not None:
-            try:
-                layout = layout_by_component[component_id]
-            except KeyError as exc:
-                raise ValueError(
-                    f"No layout coordinates found for component "
-                    f"{component_id!r} and layout {layout_algorithm!r}."
-                ) from exc
-        else:
-            layout = graph.layout_coordinates(
-                layout_algorithm=layout_algorithm,
-                get_node_marker_matrix=False,
-                random_seed=random_seed,
-                **layout_kwargs,
-            )
-        metrics = compute_layout_qc(graph, layout)
-        passed = layout_passes_qc(
-            metrics,
-            layout,
-            min_average_degree=min_average_degree,
-            max_kurtosis=max_kurtosis,
-            max_elongation=max_elongation,
-            max_flatness=max_flatness,
-        )
-        rows.append(
-            {
-                "component": component_id,
-                "layout": layout_algorithm,
-                **metrics,
-                "passed": passed,
-            }
-        )
-
-    if not rows:
-        return pd.DataFrame(
-            columns=[
-                "component",
-                "layout",
-                "average_degree",
-                "kurtosis",
-                "elongation",
-                "flatness",
-                "passed",
-            ]
-        )
-    return pd.DataFrame(rows)
-
-
-def filter_components_by_layout_qc(
-    dataset: PNAPixelDataset,
-    *,
-    layout_algorithm: SupportedLayoutAlgorithm = DEFAULT_LAYOUT_ALGORITHM,
-    layouts: pd.DataFrame | None = None,
-    min_average_degree: float = 2.5,
-    max_kurtosis: float = 5.0,
-    max_elongation: float | None = None,
-    max_flatness: float | None = None,
-    random_seed: int | None = None,
-    verbose: bool = True,
-    **layout_kwargs,
-) -> PNAPixelDataset:
-    """Return a dataset subset to Components whose Layout passes QC.
-
-    Args:
-        dataset: Dataset whose active Components are evaluated.
-        layout_algorithm: Layout algorithm name, and the algorithm used to
-            compute Layouts when ``layouts`` is not provided.
-        layouts: Optional Layout coordinates; see :func:`summarize_layout_qc`.
-        min_average_degree: Minimum allowed average node degree.
-        max_kurtosis: Maximum allowed node-radius excess kurtosis.
-        max_elongation: Optional maximum allowed elongation.
-        max_flatness: Optional maximum allowed flatness.
-        random_seed: Seed for Layout algorithms with a stochastic element.
-        verbose: If ``True``, log how many Components were removed.
-        **layout_kwargs: Forwarded to the Layout algorithm when computing
-            Layouts.
-
-    Returns:
-        A filtered :class:`~pixelator.pna.pixeldataset.PNAPixelDataset`
-        containing only Components that passed layout QC.
-
-    Raises:
-        ValueError: If no Component passes layout QC.
-    """
-    qc = summarize_layout_qc(
-        dataset,
-        layout_algorithm=layout_algorithm,
-        layouts=layouts,
-        min_average_degree=min_average_degree,
-        max_kurtosis=max_kurtosis,
-        max_elongation=max_elongation,
-        max_flatness=max_flatness,
-        random_seed=random_seed,
-        **layout_kwargs,
-    )
-
-    if qc.empty:
-        raise ValueError(f"No components passed layout QC for {layout_algorithm!r}.")
-
-    failed = qc.loc[~qc["passed"], "component"].tolist()
-    keep = qc.loc[qc["passed"], "component"].tolist()
-    if not keep:
-        raise ValueError(f"No components passed layout QC for {layout_algorithm!r}.")
-
-    n_removed = len(failed)
-    if verbose:
-        logger.info(
-            "Filtered out %s of %s components failing layout QC for %s",
-            n_removed,
-            len(qc),
-            layout_algorithm,
-        )
-
-    return dataset.filter(components=keep)
-
-
 def _extract_coordinates(
     layout: pd.DataFrame | np.ndarray,
 ) -> np.ndarray | None:
@@ -414,27 +235,3 @@ def _extract_coordinates(
     if len(coord_cols) < 2:
         return None
     return layout.loc[:, coord_cols].to_numpy(dtype=float, copy=True)
-
-
-def _layouts_by_component(
-    layouts: pd.DataFrame,
-    layout_algorithm: str,
-) -> dict[str, pd.DataFrame]:
-    """Group layout rows by component, optionally filtered by algorithm name."""
-    if "component" not in layouts.columns:
-        raise ValueError("layouts must contain a 'component' column.")
-
-    filtered = layouts
-    if "layout" in layouts.columns:
-        filtered = layouts.loc[layouts["layout"] == layout_algorithm]
-        if filtered.empty:
-            available = sorted(layouts["layout"].dropna().unique().tolist())
-            raise ValueError(
-                f"Layout {layout_algorithm!r} not found in layouts. "
-                f"Available layouts: {available}."
-            )
-
-    grouped: dict[str, pd.DataFrame] = {}
-    for component_id, frame in filtered.groupby("component", sort=False):
-        grouped[str(component_id)] = frame
-    return grouped

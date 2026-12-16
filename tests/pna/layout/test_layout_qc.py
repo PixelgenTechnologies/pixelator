@@ -11,12 +11,7 @@ import pandas as pd
 import pytest
 
 from pixelator.common.graph import Graph
-from pixelator.pna.layout import (
-    compute_layout_qc,
-    filter_components_by_layout_qc,
-    layout_passes_qc,
-    summarize_layout_qc,
-)
+from pixelator.pna.layout import compute_layout_qc, layout_passes_qc
 from pixelator.pna.pixeldataset import PNAPixelDataset
 
 
@@ -111,23 +106,19 @@ def test_compute_layout_qc_ignores_all_missing_z_column():
     assert layout_passes_qc(metrics, coords)
 
 
-def test_summarize_and_filter_layout_qc_with_provided_layouts(
+def test_layouts_summarize_and_filter_by_qc(
     synthetic_analysis_pxl_dataset: PNAPixelDataset,
 ):
-    """Summarize/filter use provided layouts and match technical pass/fail logic."""
+    """Layouts.summarize_qc / filter_by_qc report metrics and subset components."""
     components = synthetic_analysis_pxl_dataset.adata().obs.index[:2].tolist()
     dataset = synthetic_analysis_pxl_dataset.filter(components=components)
     layouts = dataset.layouts(
         algorithm="spectral_3d",
         add_marker_counts=False,
         random_seed=0,
-    ).to_df()
-
-    qc = summarize_layout_qc(
-        dataset,
-        layout_algorithm="spectral_3d",
-        layouts=layouts,
     )
+
+    qc = layouts.summarize_qc()
     assert list(qc.columns) == [
         "component",
         "layout",
@@ -148,67 +139,32 @@ def test_summarize_and_filter_layout_qc_with_provided_layouts(
     assert qc["average_degree"].notna().all()
 
     # With a very strict kurtosis cutoff, every evaluated cell fails.
-    strict = summarize_layout_qc(
-        dataset,
-        layout_algorithm="spectral_3d",
-        layouts=layouts,
-        max_kurtosis=-1e9,
-    )
+    strict = layouts.summarize_qc(max_kurtosis=-1e9)
     assert not strict["passed"].any()
+    assert layouts.passing_components(max_kurtosis=-1e9) == []
 
     with pytest.raises(ValueError, match="No components passed layout QC"):
-        filter_components_by_layout_qc(
-            dataset,
-            layout_algorithm="spectral_3d",
-            layouts=layouts,
-            max_kurtosis=-1e9,
-            verbose=False,
-        )
+        layouts.filter_by_qc(max_kurtosis=-1e9)
 
     # Loose thresholds keep every evaluated component.
-    filtered = filter_components_by_layout_qc(
-        dataset,
-        layout_algorithm="spectral_3d",
-        layouts=layouts,
-        min_average_degree=0.0,
-        max_kurtosis=1e9,
-        verbose=False,
-    )
+    passing = layouts.filter_by_qc(min_average_degree=0.0, max_kurtosis=1e9)
+    assert passing.components == set(components)
+    filtered = dataset.filter(components=passing.components)
     assert set(filtered.adata().obs.index) == set(components)
 
 
-def test_summarize_layout_qc_computes_layouts(
+def test_layouts_summarize_qc_uses_collection_algorithm(
     synthetic_analysis_pxl_dataset: PNAPixelDataset,
 ):
-    """When layouts are not provided, QC computes them with the chosen algorithm."""
+    """summarize_qc computes Layouts with the collection's algorithm."""
     dataset = synthetic_analysis_pxl_dataset.filter(
         components=synthetic_analysis_pxl_dataset.adata().obs.index[:2]
     )
-    qc = summarize_layout_qc(
-        dataset,
-        layout_algorithm="spectral_3d",
-        random_seed=0,
-    )
-    assert len(qc) == 2
-    assert (qc["layout"] == "spectral_3d").all()
-    assert qc["passed"].dtype == bool
-
-
-def test_summarize_layout_qc_missing_layout_name_errors(
-    synthetic_analysis_pxl_dataset: PNAPixelDataset,
-):
-    """Unknown layout names in a provided layouts table raise a clear error."""
-    components = synthetic_analysis_pxl_dataset.adata().obs.index[:1].tolist()
-    dataset = synthetic_analysis_pxl_dataset.filter(components=components)
-    layouts = dataset.layouts(
+    qc = dataset.layouts(
         algorithm="spectral_3d",
         add_marker_counts=False,
         random_seed=0,
-    ).to_df()
-
-    with pytest.raises(ValueError, match="not found in layouts"):
-        summarize_layout_qc(
-            dataset,
-            layout_algorithm="wpmds_3d",
-            layouts=layouts,
-        )
+    ).summarize_qc()
+    assert len(qc) == 2
+    assert (qc["layout"] == "spectral_3d").all()
+    assert qc["passed"].dtype == bool

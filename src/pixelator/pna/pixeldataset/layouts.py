@@ -46,6 +46,11 @@ class Layouts:
             # one Component at a time (use this for many or large cells)
             ...
 
+        # Quality-control a Layout collection:
+        qc = layouts.summarize_qc()
+        passing = layouts.filter_by_qc()
+        dataset = pxl_dataset.filter(components=passing.components)
+
     Use :meth:`to_polars` instead of :meth:`to_df` when you want a polars
     DataFrame. Each row is one node; columns include ``x``, ``y``, and for 3D
     algorithms ``z``, plus ``component``, ``sample``, ``layout``, and (by
@@ -184,6 +189,161 @@ class Layouts:
     def is_empty(self) -> bool:
         """Return True when there are no Components to layout."""
         return not self._ordered_components()
+
+    def _graph_and_layout_for_qc(self, component_id: str):
+        """Build the Component graph and Layout coordinates used for QC."""
+        edgelist = Edgelist(
+            self._view,
+            components=[component_id],
+            adata_helper=self._adata_helper,
+        )
+        component = next(iter(edgelist.iterator()))
+        graph = component.graph
+        layout = graph.layout_coordinates(
+            layout_algorithm=self._algorithm,
+            get_node_marker_matrix=False,
+            random_seed=self._random_seed,
+            **self._algorithm_kwargs,
+        )
+        return graph, layout
+
+    def summarize_qc(
+        self,
+        *,
+        min_average_degree: float = 2.5,
+        max_kurtosis: float = 5.0,
+        max_elongation: float | None = None,
+        max_flatness: float | None = None,
+    ) -> pd.DataFrame:
+        """Summarize layout QC metrics for every Component in this collection.
+
+        For each Component, builds the graph, computes a Layout with this
+        collection's algorithm, and reports average degree, node-radius excess
+        kurtosis, elongation, flatness, and whether the Layout passes the
+        thresholds.
+
+        Args:
+            min_average_degree: Minimum allowed average node degree.
+            max_kurtosis: Maximum allowed node-radius excess kurtosis.
+            max_elongation: Optional maximum allowed elongation.
+            max_flatness: Optional maximum allowed flatness.
+
+        Returns:
+            A DataFrame with one row per Component and columns ``component``,
+            ``layout``, ``average_degree``, ``kurtosis``, ``elongation``,
+            ``flatness``, and ``passed``.
+        """
+        # Import lazily to avoid a circular import through pixelator.pna.layout.
+        from pixelator.pna.layout.qc import compute_layout_qc, layout_passes_qc
+
+        rows: list[dict] = []
+        for component_id in self._ordered_components():
+            graph, layout = self._graph_and_layout_for_qc(component_id)
+            metrics = compute_layout_qc(graph, layout)
+            passed = layout_passes_qc(
+                metrics,
+                layout,
+                min_average_degree=min_average_degree,
+                max_kurtosis=max_kurtosis,
+                max_elongation=max_elongation,
+                max_flatness=max_flatness,
+            )
+            rows.append(
+                {
+                    "component": component_id,
+                    "layout": self._algorithm,
+                    **metrics,
+                    "passed": passed,
+                }
+            )
+
+        if not rows:
+            return pd.DataFrame(
+                columns=[
+                    "component",
+                    "layout",
+                    "average_degree",
+                    "kurtosis",
+                    "elongation",
+                    "flatness",
+                    "passed",
+                ]
+            )
+        return pd.DataFrame(rows)
+
+    def passing_components(
+        self,
+        *,
+        min_average_degree: float = 2.5,
+        max_kurtosis: float = 5.0,
+        max_elongation: float | None = None,
+        max_flatness: float | None = None,
+    ) -> list[str]:
+        """Return Component IDs whose Layout passes QC, in dataset order.
+
+        Args:
+            min_average_degree: Minimum allowed average node degree.
+            max_kurtosis: Maximum allowed node-radius excess kurtosis.
+            max_elongation: Optional maximum allowed elongation.
+            max_flatness: Optional maximum allowed flatness.
+
+        Returns:
+            Component IDs that pass layout QC.
+        """
+        qc = self.summarize_qc(
+            min_average_degree=min_average_degree,
+            max_kurtosis=max_kurtosis,
+            max_elongation=max_elongation,
+            max_flatness=max_flatness,
+        )
+        return qc.loc[qc["passed"], "component"].tolist()
+
+    def filter_by_qc(
+        self,
+        *,
+        min_average_degree: float = 2.5,
+        max_kurtosis: float = 5.0,
+        max_elongation: float | None = None,
+        max_flatness: float | None = None,
+    ) -> Layouts:
+        """Return a Layouts collection limited to Components that pass QC.
+
+        To filter the underlying dataset, pass the result's components into
+        :meth:`~pixelator.pna.pixeldataset.PNAPixelDataset.filter`::
+
+            passing = dataset.layouts(algorithm="wpmds_3d").filter_by_qc()
+            dataset = dataset.filter(components=passing.components)
+
+        Args:
+            min_average_degree: Minimum allowed average node degree.
+            max_kurtosis: Maximum allowed node-radius excess kurtosis.
+            max_elongation: Optional maximum allowed elongation.
+            max_flatness: Optional maximum allowed flatness.
+
+        Returns:
+            A new :class:`Layouts` collection with only passing Components.
+
+        Raises:
+            ValueError: If no Component passes layout QC.
+        """
+        keep = self.passing_components(
+            min_average_degree=min_average_degree,
+            max_kurtosis=max_kurtosis,
+            max_elongation=max_elongation,
+            max_flatness=max_flatness,
+        )
+        if not keep:
+            raise ValueError(f"No components passed layout QC for {self._algorithm!r}.")
+        return Layouts(
+            view=self._view,
+            components=keep,
+            adata_helper=self._adata_helper,
+            algorithm=self._algorithm,
+            add_marker_counts=self._add_marker_counts,
+            add_spherical_norm=self._add_spherical_norm,
+            random_seed=self._random_seed,
+            algorithm_kwargs=self._algorithm_kwargs,
+        )
 
     def describe(self) -> str:
         """Return a description of the Layouts."""
