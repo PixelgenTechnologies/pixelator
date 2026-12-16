@@ -160,7 +160,7 @@ def copy_databases(src_db: Path, target_db: Path) -> None:
         connection.execute(
             f"ATTACH '{duckdb_escape_literal(src_db)}' AS src (READ_ONLY);"
         )
-        check_pxl_catalog(connection, src_db, database="src")
+        check_pxl_catalog(connection, {"src": src_db})
         connection.execute(
             f"""
             ATTACH '{duckdb_escape_literal(target_db)}' AS target;

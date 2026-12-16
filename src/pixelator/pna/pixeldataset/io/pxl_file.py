@@ -94,28 +94,39 @@ class UnsafePxlFileError(PixelatorBaseException, ValueError):
         )
 
 
-def check_pxl_catalogs(
+def check_pxl_catalog(
     connection: duckdb.DuckDBPyConnection,
-    databases: Mapping[str, Path],
+    target: Path | Mapping[str, Path],
 ) -> None:
-    """Refuse attached pxl files whose catalogs define views or macros.
+    """Refuse pxl files whose catalogs define views or macros.
 
-    Checks all attached ``databases`` (``database_name -> path``) in a single
-    scan of DuckDB's schema-qualified system catalog functions, avoiding one
-    full built-in function catalog scan per attached file.
+    Call it on the connection that will query the file(s), right after opening
+    or attaching them and before any object is read. DuckDB loads the catalog
+    when a file is opened, so the objects checked are the ones later queries
+    use. All target databases are checked in a single scan of DuckDB's
+    schema-qualified system catalog functions.
 
     Args:
-        connection: The connection the files are attached on.
-        databases: Mapping from attached DuckDB database name to file path.
+        connection: The connection the file(s) are opened or attached on.
+        target: A ``Path`` for a file opened directly as the connection's main
+            database, or a ``database_name -> path`` mapping for attached
+            databases.
 
     Raises:
-        UnsafePxlFileError: If any attached file defines a view or a macro,
+        UnsafePxlFileError: If any target file defines a view or a macro,
             reporting that offending file's path and objects.
     """
+    if isinstance(target, Path):
+        row = connection.execute("SELECT system.main.current_database()").fetchone()
+        if row is None:
+            raise RuntimeError("Could not determine current DuckDB database name")
+        databases: Mapping[str, Path] = {row[0]: target}
+    else:
+        databases = target
     if not databases:
         return
-    # Catalog functions are schema-qualified so a macro in a database cannot
-    # shadow them.
+    # Catalog functions are schema-qualified so a macro in a target database
+    # cannot shadow them.
     params = {"databases": list(databases)}
     views = connection.execute(
         "SELECT database_name, schema_name, view_name "
@@ -139,47 +150,6 @@ def check_pxl_catalogs(
     for db_name, path in databases.items():
         if db_name in offending:
             raise UnsafePxlFileError(path, sorted(offending[db_name]))
-
-
-def check_pxl_catalog(
-    connection: duckdb.DuckDBPyConnection,
-    path: Path,
-    database: str | None = None,
-) -> None:
-    """Refuse a pxl file whose catalog defines views or macros.
-
-    Call it on the connection that will query the file, right after the file is
-    opened or attached and before any of its objects is read. DuckDB loads the
-    catalog when the file is opened, so the objects checked are the ones later
-    queries use.
-
-    Args:
-        connection: The connection the file is opened or attached on.
-        path: Path of the file, for the error message.
-        database: The name the file is attached under. Defaults to the
-            connection's main database, for a file opened directly.
-
-    Raises:
-        UnsafePxlFileError: If the file defines a view or a macro.
-    """
-    if database is not None:
-        check_pxl_catalogs(connection, {database: path})
-        return
-    # Catalog functions are schema-qualified: a macro in the file's own schema
-    # would otherwise shadow them when the file is the main database.
-    views = connection.execute(
-        "SELECT schema_name, view_name FROM system.main.duckdb_views() "
-        "WHERE database_name = system.main.current_database()"
-    ).fetchall()
-    macros = connection.execute(
-        "SELECT DISTINCT schema_name, function_name "
-        "FROM system.main.duckdb_functions() "
-        "WHERE database_name = system.main.current_database()"
-    ).fetchall()
-    objects = [f"view {schema}.{name}" for schema, name in views]
-    objects += [f"macro {schema}.{name}" for schema, name in macros]
-    if objects:
-        raise UnsafePxlFileError(path, sorted(objects))
 
 
 def connect_pxl_file_read_only(path: Path) -> duckdb.DuckDBPyConnection:

@@ -19,7 +19,7 @@ from .pxl_file import (
     PXL_FILE_MANDATOR_TABLES,
     PXL_FILE_OTHER_TABLES,
     PxlFile,
-    check_pxl_catalogs,
+    check_pxl_catalog,
 )
 from .query_builder import Query, marker_rename_expression
 
@@ -313,7 +313,7 @@ class PixelDataViewerSession:
         for _sample_name, path, db_name in self._sources:
             query += f"ATTACH DATABASE '{path}' AS {db_name} (READ_ONLY);\n"
         connection.execute(query)
-        check_pxl_catalogs(
+        check_pxl_catalog(
             connection,
             {db_name: path for _sample_name, path, db_name in self._sources},
         )

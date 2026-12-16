@@ -82,7 +82,7 @@ def attach_input(
         f"ATTACH {_sql_string(str(input_pxl_file.path))} AS {SOURCE} (READ_ONLY)"
     )
     try:
-        check_pxl_catalog(con, input_pxl_file.path, database=SOURCE)
+        check_pxl_catalog(con, {SOURCE: input_pxl_file.path})
     except UnsafePxlFileError:
         con.execute(f"DETACH {SOURCE}")
         raise
