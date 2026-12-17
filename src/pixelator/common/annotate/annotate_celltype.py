@@ -44,15 +44,15 @@ def annotate_cells(
     reference: AnnData | None = None,
     summarize_by_column: str | None = None,
     reference_groups: List[str] = ["celltype_l1", "celltype_l2"],
-    normalization_method: Literal["CLR", "LogNormalize"] = "CLR",
     method: Literal["nnls", "nmf", "scanpy"] = "nnls",
     min_prediction_score: float = 0.0,
-    predict_doublets: bool = False,
-    min_doublet_score: float = 0.4,
     min_cells_per_celltype: int | None = None,
     n_cells_per_group: int | None = None,
     skip_normalization: bool = False,
     nmf_seed: int = 123,
+    normalization_method: Literal["CLR", "LogNormalize"] = "CLR",
+    predict_doublets: bool = False,
+    min_doublet_score: float = 0.4,
 ) -> AnnData:
     """Annotate cell types transferring labels from a reference to a query.
 
@@ -255,7 +255,7 @@ def annotate_cells(
         *(["doublet_score", "doublet_pair"] if predict_doublets else []),
     ]
     for col in cols_to_copy:
-        query_out.obs[col] = annotated.obs[col]
+        query_out.obs[col] = annotated.obs[col].to_numpy()
 
     if summarize_by_column is not None:
         if summarize_by_column not in query_out.obs.columns:
@@ -285,7 +285,7 @@ def annotate_cells(
 def _apply_clr(adata: AnnData) -> np.ndarray:
     """Apply non-negative per-cell CLR normalization matching Seurat (margin = 2)."""
     X = adata.X.toarray() if scipy.sparse.issparse(adata.X) else np.asarray(adata.X)
-    df = pd.DataFrame(X, index=adata.obs_names, columns=adata.var_names)
+    df = pd.DataFrame(X)
     return clr_transformation(df, axis=1, non_negative=True).to_numpy(dtype=np.float64)
 
 
