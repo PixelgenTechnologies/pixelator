@@ -98,9 +98,9 @@ def annotate_cells(
        Stage 1 proportion with its non-negative Pearson correlation ``r_fit``
        to the winning sub-centroid (``max(prop) * max(0, r_fit)``). When
        Stage 2 selects the runner-up, ``max(prop)`` is still the proportion of
-       the top Stage 1 candidate rather than of the reported label, matching
-       ``pixelatorR``. Cells scoring below ``min_prediction_score`` (when
-       ``> 0``) are labeled ``"Unknown"``.
+       the top Stage 1 candidate rather than of the reported label. Cells
+       scoring below ``min_prediction_score`` (when ``> 0``) are labeled
+       ``"Unknown"``.
     4. **Doublet scoring** (optional, ``predict_doublets=True``): Evaluates
        heterotypic doublets on the first group in ``reference_groups`` by
        combining the weighted 1-centroid vs. 2-centroid ``R^2`` improvement

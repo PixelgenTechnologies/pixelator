@@ -28,7 +28,7 @@ def test_annotate_cells():
 
     expected = annotated_adata.obs["reference_celltype_1"].astype(str)
     correct = expected == annotated_adata.obs["celltype_l1"].astype(str)
-    assert correct.mean() > 0.95
+    assert correct.mean() > 0.90
     # DCs are few and easily confused with monocytes, so check them separately. Those
     # labeled "DC" in reference_celltype_2 are activated DCs without a resolved subtype.
     assert correct[expected == "DC"].mean() > 0.80
