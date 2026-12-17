@@ -3,6 +3,7 @@
 Copyright © 2026 Pixelgen Technologies AB.
 """
 
+import logging
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +12,7 @@ import pytest
 import scanpy as sc
 from anndata import AnnData
 from scipy import sparse
+from sklearn.model_selection import StratifiedKFold
 
 from pixelator.common.annotate.annotate_celltype import (
     _load_default_reference,
@@ -24,12 +26,12 @@ def test_annotate_cells():
     adata = sc.read_h5ad(DATA_ROOT / "pbmc_test_celltype_annotations.h5ad")
     annotated_adata = annotate_cells(adata)
 
-    # Note: the test fixture has Non-classical Mono cells labeled as "DC" in reference_celltype_1,
-    # which the sub-clustered NNLS classifier correctly assigns to "Mono" (~88.2% overall, >93% excluding those).
-    assert (
-        annotated_adata.obs["reference_celltype_1"]
-        == annotated_adata.obs["celltype_l1"]
-    ).mean() > 0.85
+    expected = annotated_adata.obs["reference_celltype_1"].astype(str)
+    correct = expected == annotated_adata.obs["celltype_l1"].astype(str)
+    assert correct.mean() > 0.95
+    # DCs are few and easily confused with monocytes, so check them separately. Those
+    # labeled "DC" in reference_celltype_2 are activated DCs without a resolved subtype.
+    assert correct[expected == "DC"].mean() > 0.80
     assert "celltype_l1_score" in annotated_adata.obs.columns
     assert "celltype_l2_score" in annotated_adata.obs.columns
     assert (annotated_adata.obs["celltype_l1_score"] >= 0).all()
@@ -73,21 +75,27 @@ def test_annotate_cells_nmf_alias_and_threshold():
     assert (res_thresh.obs.loc[low_mask, "celltype_l1"] == "Unknown").all()
 
 
-def test_annotate_cells_subtype_separation():
+# Granulocytes have fewer cells than there are folds, which is fine here
+@pytest.mark.filterwarnings("ignore:The least populated class:UserWarning")
+def test_annotate_cells_held_out_accuracy():
+    """Annotate each reference cell using a reference that does not contain it."""
     ref = _load_default_reference()
-    subtypes = ["CD4 TCM", "CD4 TEM", "Naive CD4 T"]
-    query_sub = ref[ref.obs["celltype_l2"].isin(subtypes)].copy()
-    annotated = annotate_cells(
-        query_sub,
-        reference=ref,
-        reference_groups=["celltype_l1", "celltype_l2"],
-        method="nnls",
-    )
-    accuracy = (
-        annotated.obs["celltype_l2"].astype(str).to_numpy()
-        == query_sub.obs["celltype_l2"].astype(str).to_numpy()
-    ).mean()
-    assert accuracy > 0.80
+    groups = ["celltype_l1", "celltype_l2"]
+    truth = ref.obs[groups].astype(str)
+    predicted = pd.DataFrame(index=ref.obs_names, columns=groups, dtype=object)
+
+    folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+    for train_idx, test_idx in folds.split(ref.X, truth["celltype_l1"]):
+        annotated = annotate_cells(
+            ref[test_idx].copy(),
+            reference=ref[train_idx].copy(),
+            reference_groups=groups,
+        )
+        predicted.iloc[test_idx] = annotated.obs[groups].astype(str).to_numpy()
+
+    accuracy = (predicted == truth).mean()
+    assert accuracy["celltype_l1"] > 0.93
+    assert accuracy["celltype_l2"] > 0.80
 
 
 def test_annotate_cells_doublet_prediction():
@@ -135,6 +143,41 @@ def test_annotate_cells_doublet_prediction():
     assert pd.notna(res.obs.loc["doublet_b_cd4", "doublet_pair"])
     assert res.obs.loc["doublet_cd4_mono", "doublet_score"] > 0.4
     assert res.obs.loc["doublet_b_cd4", "doublet_score"] > 0.4
+
+
+@pytest.mark.parametrize("min_doublet_score, any_pairs", [(0.4, True), (1.0, False)])
+def test_annotate_cells_doublets_can_be_saved(tmp_path, min_doublet_score, any_pairs):
+    adata = sc.read_h5ad(DATA_ROOT / "pbmc_test_celltype_annotations.h5ad")
+    annotated = annotate_cells(
+        adata,
+        reference_groups=["celltype_l1"],
+        predict_doublets=True,
+        min_doublet_score=min_doublet_score,
+    )
+    assert annotated.obs["doublet_pair"].notna().any() == any_pairs
+
+    annotated.write_h5ad(tmp_path / "annotated.h5ad")
+    saved = sc.read_h5ad(tmp_path / "annotated.h5ad")
+    pd.testing.assert_series_equal(
+        saved.obs["doublet_pair"].isna(), annotated.obs["doublet_pair"].isna()
+    )
+
+
+@pytest.mark.parametrize(
+    "normalization_method, warns", [("CLR", False), ("LogNormalize", True)]
+)
+def test_annotate_cells_doublets_normalization_warning(
+    caplog, normalization_method, warns
+):
+    adata = sc.read_h5ad(DATA_ROOT / "pbmc_test_celltype_annotations.h5ad")
+    with caplog.at_level(logging.WARNING):
+        annotate_cells(
+            adata[:10].copy(),
+            reference_groups=["celltype_l1"],
+            normalization_method=normalization_method,
+            predict_doublets=True,
+        )
+    assert ("calibrated for CLR-normalized data" in caplog.text) == warns
 
 
 def test_annotate_cells_doublets_scanpy_raises():

@@ -96,15 +96,18 @@ def annotate_cells(
        a weighted dot product.
     3. **Prediction score**: Each cell's ``<group>_score`` combines its top
        Stage 1 proportion with its non-negative Pearson correlation ``r_fit``
-       to the winning sub-centroid (``max(prop) * max(0, r_fit)``). Cells
-       scoring below ``min_prediction_score`` (when ``> 0``) are labeled
-       ``"Unknown"``.
+       to the winning sub-centroid (``max(prop) * max(0, r_fit)``). When
+       Stage 2 selects the runner-up, ``max(prop)`` is still the proportion of
+       the top Stage 1 candidate rather than of the reported label, matching
+       ``pixelatorR``. Cells scoring below ``min_prediction_score`` (when
+       ``> 0``) are labeled ``"Unknown"``.
     4. **Doublet scoring** (optional, ``predict_doublets=True``): Evaluates
        heterotypic doublets on the first group in ``reference_groups`` by
        combining the weighted 1-centroid vs. 2-centroid ``R^2`` improvement
        between the top-2 parent sub-centroids with co-expression of up to 6
        mutually exclusive markers per candidate, adding ``doublet_score`` and
-       ``doublet_pair`` (set to ``None`` below ``min_doublet_score``).
+       ``doublet_pair`` (missing below ``min_doublet_score``). The marker
+       expression cut-offs are calibrated for CLR-normalized data.
 
     With ``method="scanpy"``, PCA is fit on ``reference``, ``query`` is
     projected into the reference PCA space (centered by the reference mean),
@@ -129,7 +132,9 @@ def annotate_cells(
         predict_doublets: If True and ``method`` is ``"nnls"``/``"nmf"``,
             compute heterotypic doublet scores and candidate pairs using the
             first group in ``reference_groups``, adding ``doublet_score`` and
-            ``doublet_pair`` columns to ``.obs``.
+            ``doublet_pair`` (categorical) columns to ``.obs``. Intended for
+            CLR-normalized data; other normalizations can inflate the number
+            of predicted doublets.
         min_doublet_score: Minimum doublet score required to report a candidate
             pair in ``doublet_pair``.
         min_cells_per_celltype: Minimum number of cells required in the
@@ -178,6 +183,16 @@ def annotate_cells(
     if predict_doublets and method == "scanpy":
         raise ValueError(
             "predict_doublets is only supported when method is 'nnls' (or 'nmf')."
+        )
+
+    if (
+        predict_doublets
+        and not skip_normalization
+        and normalization_method == "LogNormalize"
+    ):
+        logger.warning(
+            "Doublet prediction is calibrated for CLR-normalized data. Using it with "
+            "normalization_method='LogNormalize' can inflate the number of predicted doublets."
         )
 
     for ref_group in reference_groups:
@@ -255,7 +270,8 @@ def annotate_cells(
         *(["doublet_score", "doublet_pair"] if predict_doublets else []),
     ]
     for col in cols_to_copy:
-        query_out.obs[col] = annotated.obs[col].to_numpy()
+        # Assign by position (obs_names may be duplicated) while keeping the dtype
+        query_out.obs[col] = annotated.obs[col].array
 
     if summarize_by_column is not None:
         if summarize_by_column not in query_out.obs.columns:
@@ -518,9 +534,8 @@ def _nnls_annotation(
                 min_doublet_score=min_doublet_score,
             )
             query.obs["doublet_score"] = doublet_scores
-            query.obs["doublet_pair"] = pd.Series(
-                doublet_pairs, index=query.obs_names, dtype="object"
-            )
+            # Categorical, since an all-None object column cannot be written to h5ad
+            query.obs["doublet_pair"] = pd.Categorical(doublet_pairs)
 
     return query
 
