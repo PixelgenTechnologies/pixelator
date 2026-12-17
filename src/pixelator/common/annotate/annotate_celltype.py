@@ -203,6 +203,8 @@ def annotate_cells(
     shared_features = [
         feature for feature in query.var_names if feature in reference_var_names
     ]
+    if not shared_features:
+        raise ValueError("No overlapping features found between query and reference.")
 
     logger.debug(f"Found {len(shared_features)} overlapping features.")
 
@@ -361,6 +363,8 @@ def _project_nnls_l1(
     B = W.T @ target - l1_penalty
     k, n = B.shape
     H = np.zeros((k, n), dtype=np.float64)
+    if k == 0 or n == 0:
+        return H
     diag = np.diag(G).copy()
     diag[diag == 0] = 1.0
 
@@ -404,6 +408,14 @@ def _nnls_annotation(
     ref_mat = ref_data.T
     q_mat = target_data.T
     n_cells = q_mat.shape[1]
+    if n_cells == 0:
+        for idx_group, group in enumerate(groups):
+            query.obs[group] = np.empty(0, dtype=str)
+            query.obs[f"{group}_score"] = np.empty(0, dtype=np.float64)
+            if predict_doublets and idx_group == 0:
+                query.obs["doublet_score"] = np.empty(0, dtype=np.float64)
+                query.obs["doublet_pair"] = pd.Categorical([])
+        return query
 
     # Pre-compute centered, L2-normalized query profiles for Pearson correlation `r_fit`
     q_centered = q_mat - q_mat.mean(axis=0, keepdims=True)

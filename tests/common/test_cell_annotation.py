@@ -249,3 +249,27 @@ def test_annotate_cells_scanpy_sparse_matches_dense():
     expected = obs["celltype"].to_numpy()
     assert (res_dense.obs["celltype"].to_numpy() == expected).all()
     assert (res_sparse.obs["celltype"].to_numpy() == expected).all()
+
+
+def test_annotate_cells_empty_query_and_no_shared_features():
+    ref = _load_default_reference()
+
+    empty_query = ref[:0].copy()
+    annotated_empty = annotate_cells(
+        empty_query,
+        reference=ref,
+        reference_groups=["celltype_l1"],
+        predict_doublets=True,
+    )
+    assert annotated_empty.n_obs == 0
+    assert list(annotated_empty.obs.columns[-4:]) == [
+        "celltype_l1",
+        "celltype_l1_score",
+        "doublet_score",
+        "doublet_pair",
+    ]
+
+    disjoint_query = ref[:5].copy()
+    disjoint_query.var_names = [f"unmatched_{i}" for i in range(disjoint_query.n_vars)]
+    with pytest.raises(ValueError, match="No overlapping features"):
+        annotate_cells(disjoint_query, reference=ref, reference_groups=["celltype_l1"])
