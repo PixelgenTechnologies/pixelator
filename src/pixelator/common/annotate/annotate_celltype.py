@@ -460,10 +460,12 @@ def _nnls_annotation(
                 ],
                 dtype=int,
             )
-            sub_scores = scores_i[best_sub_idx]
-            ord_idx = np.argsort(-sub_scores, kind="mergesort")
+            parent_scores = parent_proj[:, i]
+            ord_idx = np.argsort(-parent_scores, kind="mergesort")
             top_k = ord_idx[:k_cands]
-            top_k = top_k[sub_scores[top_k] >= sub_scores[top_k[0]] * min_rel_score]
+            top_k = top_k[
+                parent_scores[top_k] >= parent_scores[top_k[0]] * min_rel_score
+            ]
             if len(top_k) <= 1:
                 win_sub_indices[i] = int(best_sub_idx[ord_idx[0]])
                 continue
