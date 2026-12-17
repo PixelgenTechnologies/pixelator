@@ -630,7 +630,7 @@ def _compute_nnls_doublets(
             order2 = np.argsort(-((rm2[m2_cands] - rm1[m2_cands]) * fw[m2_cands]))
             m2_cands = m2_cands[order2[:6]]
 
-        if len(m1_cands) >= 3:
+        if len(m1_cands) >= 4:
             r1 = np.clip(
                 (q_mat[m1_cands, i] - rm2[m1_cands] - 0.3)
                 / (rm1[m1_cands] - rm2[m1_cands]),
@@ -641,7 +641,7 @@ def _compute_nnls_doublets(
         else:
             coexpr1 = 0.0
 
-        if len(m2_cands) >= 3:
+        if len(m2_cands) >= 4:
             r2 = np.clip(
                 (q_mat[m2_cands, i] - rm1[m2_cands] - 0.3)
                 / (rm2[m2_cands] - rm1[m2_cands]),
