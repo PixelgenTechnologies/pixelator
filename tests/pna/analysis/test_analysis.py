@@ -919,7 +919,6 @@ def _reference_differential_proximity(
     contrast_column: str,
     reference: str,
     targets: list[str],
-    metric: str = "log2_ratio",
     diff_threshold: float = 0.01,
     min_pct: float = 0.0,
     min_diff_pct: float = float("-inf"),
@@ -927,31 +926,38 @@ def _reference_differential_proximity(
 ) -> pd.DataFrame:
     """Scalar reference implementation for numerical parity checks."""
     pad_missing = "component" in proximity.columns
+    comps = (
+        proximity[[contrast_column, "component"]].drop_duplicates()
+        if pad_missing
+        else None
+    )
     rows = []
     for target in targets:
         target_data = proximity[proximity[contrast_column].isin([reference, target])]
-        if pad_missing:
-            comps = proximity[[contrast_column, "component"]].drop_duplicates()
-            ref_comps = comps.loc[
-                comps[contrast_column].eq(reference), "component"
-            ].to_numpy()
-            tgt_comps = comps.loc[
-                comps[contrast_column].eq(target), "component"
-            ].to_numpy()
+        ref_comps = (
+            comps.loc[comps[contrast_column].eq(reference), "component"].to_numpy()
+            if comps is not None
+            else None
+        )
+        tgt_comps = (
+            comps.loc[comps[contrast_column].eq(target), "component"].to_numpy()
+            if comps is not None
+            else None
+        )
         for (m1, m2), group in target_data.groupby(["marker_1", "marker_2"]):
             if pad_missing:
                 scores = pd.Series(
-                    group[metric].to_numpy(),
+                    group["log2_ratio"].to_numpy(),
                     index=pd.Index(group["component"].to_numpy()),
                 )
                 ref_vals = scores.reindex(ref_comps).fillna(0).to_numpy()
                 tgt_vals = scores.reindex(tgt_comps).fillna(0).to_numpy()
             else:
                 ref_vals = group.loc[
-                    group[contrast_column] == reference, metric
+                    group[contrast_column] == reference, "log2_ratio"
                 ].to_numpy()
                 tgt_vals = group.loc[
-                    group[contrast_column] == target, metric
+                    group[contrast_column] == target, "log2_ratio"
                 ].to_numpy()
             if len(ref_vals) == 0 or len(tgt_vals) == 0:
                 continue
@@ -962,12 +968,8 @@ def _reference_differential_proximity(
                 use_continuity=True,
                 method="asymptotic",
             )
-            if pd.isna(p_value):
-                p_value = 1.0
-            ref_med = float(np.median(ref_vals))
-            tgt_med = float(np.median(tgt_vals))
-            pct_ref = round(float(np.count_nonzero(ref_vals != 0)) / len(ref_vals), 3)
-            pct_tgt = round(float(np.count_nonzero(tgt_vals != 0)) / len(tgt_vals), 3)
+            p_value = 1.0 if pd.isna(p_value) else float(p_value)
+            ref_med, tgt_med = float(np.median(ref_vals)), float(np.median(tgt_vals))
             rows.append(
                 {
                     "marker_1": m1,
@@ -975,15 +977,19 @@ def _reference_differential_proximity(
                     "reference": reference,
                     "target": target,
                     "u_stat": float(u_stat),
-                    "p_value": float(p_value),
+                    "p_value": p_value,
                     "auc": float(u_stat) / (len(ref_vals) * len(tgt_vals)),
                     "median_diff": tgt_med - ref_med,
                     "tgt_median": tgt_med,
                     "ref_median": ref_med,
                     "n_ref": len(ref_vals),
                     "n_tgt": len(tgt_vals),
-                    "pct_ref": pct_ref,
-                    "pct_tgt": pct_tgt,
+                    "pct_ref": round(
+                        float(np.count_nonzero(ref_vals != 0)) / len(ref_vals), 3
+                    ),
+                    "pct_tgt": round(
+                        float(np.count_nonzero(tgt_vals != 0)) / len(tgt_vals), 3
+                    ),
                 }
             )
     df = pd.DataFrame(rows)

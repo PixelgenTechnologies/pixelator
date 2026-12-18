@@ -575,62 +575,11 @@ def _one_label_per_component(
 
 def _detection_rates(nonzero_counts: np.ndarray, n: int) -> np.ndarray:
     """Fraction of non-zero values per pair, rounded to 3 decimals."""
-    if n == 0:
-        return np.zeros(len(nonzero_counts), dtype=np.float64)
-    if n < len(nonzero_counts):
-        lut = np.fromiter(
-            (round(count / n, 3) for count in range(n + 1)),
-            dtype=np.float64,
-            count=n + 1,
-        )
-        return lut[nonzero_counts]
     return np.fromiter(
         (round(count / n, 3) for count in nonzero_counts.tolist()),
         dtype=np.float64,
         count=len(nonzero_counts),
     )
-
-
-def _pair_filter_mask(
-    median_diff: np.ndarray,
-    pct_ref: np.ndarray,
-    pct_tgt: np.ndarray,
-    diff_threshold: float,
-    min_pct: float,
-    min_diff_pct: float,
-) -> np.ndarray:
-    """Return a mask of pairs passing median-difference and detection-rate filters."""
-    pct_max = np.maximum(pct_ref, pct_tgt)
-    pct_min = np.minimum(pct_ref, pct_tgt)
-    return (
-        (np.abs(median_diff) >= diff_threshold)
-        & (pct_max >= min_pct)
-        & ((pct_max - pct_min) >= min_diff_pct)
-    )
-
-
-def _mannwhitneyu_2d(
-    ref_mat: np.ndarray,
-    tgt_mat: np.ndarray,
-    *,
-    nan_policy: Literal["propagate", "omit"] = "propagate",
-) -> tuple[np.ndarray, np.ndarray]:
-    """Run vectorized two-sided asymptotic Mann-Whitney U tests across rows."""
-    result = mannwhitneyu(
-        ref_mat,
-        tgt_mat,
-        alternative="two-sided",
-        use_continuity=True,
-        method="asymptotic",
-        axis=1,
-        nan_policy=nan_policy,
-    )
-    u_stat = np.atleast_1d(np.asarray(result.statistic, dtype=np.float64))
-    p_value = np.atleast_1d(np.asarray(result.pvalue, dtype=np.float64))
-    # Every value tied makes the null variance zero, so the approximation is
-    # undefined. The groups do not differ.
-    p_value = np.where(np.isnan(p_value), 1.0, p_value)
-    return u_stat, p_value
 
 
 def _factorize_marker_pairs(
@@ -697,13 +646,29 @@ def _differential_target_padded(
     pct_ref = _detection_rates(np.count_nonzero(ref_mat, axis=1), n_ref)
     pct_tgt = _detection_rates(np.count_nonzero(tgt_mat, axis=1), n_tgt)
 
-    keep = _pair_filter_mask(
-        median_diff, pct_ref, pct_tgt, diff_threshold, min_pct, min_diff_pct
+    pct_max = np.maximum(pct_ref, pct_tgt)
+    pct_min = np.minimum(pct_ref, pct_tgt)
+    keep = (
+        (np.abs(median_diff) >= diff_threshold)
+        & (pct_max >= min_pct)
+        & ((pct_max - pct_min) >= min_diff_pct)
     )
     if not bool(keep.any()):
         return None
 
-    u_stat, p_value = _mannwhitneyu_2d(ref_mat[keep], tgt_mat[keep])
+    mwu = mannwhitneyu(
+        ref_mat[keep],
+        tgt_mat[keep],
+        alternative="two-sided",
+        use_continuity=True,
+        method="asymptotic",
+        axis=1,
+    )
+    u_stat = np.atleast_1d(np.asarray(mwu.statistic, dtype=np.float64))
+    p_value = np.atleast_1d(np.asarray(mwu.pvalue, dtype=np.float64))
+    # Every value tied makes the null variance zero, so the approximation is
+    # undefined. The groups do not differ.
+    p_value = np.where(np.isnan(p_value), 1.0, p_value)
     auc = u_stat / (n_ref * n_tgt)
     n_kept = int(np.count_nonzero(keep))
 
@@ -737,117 +702,65 @@ def _differential_target_observed(
     min_pct: float,
     min_diff_pct: float,
 ) -> pd.DataFrame | None:
-    """Vectorized differential test for one target using only observed rows."""
-    valid, pair_idx, pair_m1, pair_m2 = _factorize_marker_pairs(target_data)
-    n_pairs = len(pair_m1)
-    if n_pairs == 0:
+    """Differential test for one target using only observed rows (no component id)."""
+    rows = []
+    for (marker_1, marker_2), group in target_data.groupby(["marker_1", "marker_2"]):
+        ref_vals = group.loc[group[contrast_column] == reference, metric].to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        tgt_vals = group.loc[group[contrast_column] == target, metric].to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        if len(ref_vals) == 0 or len(tgt_vals) == 0:
+            continue
+
+        ref_median = float(np.median(ref_vals))
+        tgt_median = float(np.median(tgt_vals))
+        median_diff = tgt_median - ref_median
+        pct_ref = round(float(np.count_nonzero(ref_vals != 0)) / len(ref_vals), 3)
+        pct_tgt = round(float(np.count_nonzero(tgt_vals != 0)) / len(tgt_vals), 3)
+        pct_max = max(pct_ref, pct_tgt)
+        pct_min = min(pct_ref, pct_tgt)
+        if not (
+            abs(median_diff) >= diff_threshold
+            and pct_max >= min_pct
+            and (pct_max - pct_min) >= min_diff_pct
+        ):
+            continue
+
+        u_stat, p_value = mannwhitneyu(
+            ref_vals,
+            tgt_vals,
+            alternative="two-sided",
+            use_continuity=True,
+            method="asymptotic",
+        )
+        # Every value tied makes the null variance zero, so the approximation is
+        # undefined. The groups do not differ.
+        if np.isnan(p_value):
+            p_value = 1.0
+        rows.append(
+            {
+                "marker_1": marker_1,
+                "marker_2": marker_2,
+                "reference": reference,
+                "target": target,
+                "u_stat": float(u_stat),
+                "p_value": float(p_value),
+                "auc": float(u_stat) / (len(ref_vals) * len(tgt_vals)),
+                "median_diff": median_diff,
+                "tgt_median": tgt_median,
+                "ref_median": ref_median,
+                "n_ref": len(ref_vals),
+                "n_tgt": len(tgt_vals),
+                "pct_ref": pct_ref,
+                "pct_tgt": pct_tgt,
+            }
+        )
+
+    if not rows:
         return None
-    if not bool(valid.all()):
-        target_data = target_data.loc[valid]
-
-    labels = target_data[contrast_column].to_numpy()
-    values = target_data[metric].to_numpy(dtype=np.float64, na_value=np.nan)
-    is_ref = labels == reference
-    is_tgt = labels == target
-
-    pair_range = np.arange(n_pairs)
-    ref_order = np.argsort(pair_idx[is_ref], kind="stable")
-    ref_pairs_sorted = pair_idx[is_ref][ref_order]
-    ref_vals_sorted = values[is_ref][ref_order]
-    ref_starts = np.searchsorted(ref_pairs_sorted, pair_range, side="left")
-    ref_ends = np.searchsorted(ref_pairs_sorted, pair_range, side="right")
-
-    tgt_order = np.argsort(pair_idx[is_tgt], kind="stable")
-    tgt_pairs_sorted = pair_idx[is_tgt][tgt_order]
-    tgt_vals_sorted = values[is_tgt][tgt_order]
-    tgt_starts = np.searchsorted(tgt_pairs_sorted, pair_range, side="left")
-    tgt_ends = np.searchsorted(tgt_pairs_sorted, pair_range, side="right")
-
-    n_ref = ref_ends - ref_starts
-    n_tgt = tgt_ends - tgt_starts
-    both_present = (n_ref > 0) & (n_tgt > 0)
-    if not bool(both_present.any()):
-        return None
-
-    present_indices = np.flatnonzero(both_present)
-    ref_groups = [ref_vals_sorted[ref_starts[i] : ref_ends[i]] for i in present_indices]
-    tgt_groups = [tgt_vals_sorted[tgt_starts[i] : tgt_ends[i]] for i in present_indices]
-    n_present = len(present_indices)
-    n_ref_present = n_ref[present_indices].astype(np.int64)
-    n_tgt_present = n_tgt[present_indices].astype(np.int64)
-
-    ref_median = np.fromiter(
-        (np.median(group) for group in ref_groups),
-        dtype=np.float64,
-        count=n_present,
-    )
-    tgt_median = np.fromiter(
-        (np.median(group) for group in tgt_groups),
-        dtype=np.float64,
-        count=n_present,
-    )
-    median_diff = tgt_median - ref_median
-    pct_ref = np.fromiter(
-        (
-            round(float(np.count_nonzero(group != 0)) / len(group), 3)
-            for group in ref_groups
-        ),
-        dtype=np.float64,
-        count=n_present,
-    )
-    pct_tgt = np.fromiter(
-        (
-            round(float(np.count_nonzero(group != 0)) / len(group), 3)
-            for group in tgt_groups
-        ),
-        dtype=np.float64,
-        count=n_present,
-    )
-
-    keep = _pair_filter_mask(
-        median_diff, pct_ref, pct_tgt, diff_threshold, min_pct, min_diff_pct
-    )
-    if not bool(keep.any()):
-        return None
-
-    kept_pos = np.flatnonzero(keep)
-    kept_n_ref = n_ref_present[kept_pos]
-    kept_n_tgt = n_tgt_present[kept_pos]
-    max_ref = int(kept_n_ref.max())
-    max_tgt = int(kept_n_tgt.max())
-    n_kept = len(kept_pos)
-
-    ref_mat = np.full((n_kept, max_ref), np.nan, dtype=np.float64)
-    tgt_mat = np.full((n_kept, max_tgt), np.nan, dtype=np.float64)
-    for row_idx, pos in enumerate(kept_pos):
-        ref_mat[row_idx, : kept_n_ref[row_idx]] = ref_groups[pos]
-        tgt_mat[row_idx, : kept_n_tgt[row_idx]] = tgt_groups[pos]
-
-    has_ragged = bool((kept_n_ref < max_ref).any() or (kept_n_tgt < max_tgt).any())
-    u_stat, p_value = _mannwhitneyu_2d(
-        ref_mat, tgt_mat, nan_policy="omit" if has_ragged else "propagate"
-    )
-    auc = u_stat / (kept_n_ref * kept_n_tgt)
-    kept_pair_indices = present_indices[kept_pos]
-
-    return pd.DataFrame(
-        {
-            "marker_1": pair_m1[kept_pair_indices],
-            "marker_2": pair_m2[kept_pair_indices],
-            "reference": reference,
-            "target": target,
-            "u_stat": u_stat,
-            "p_value": p_value,
-            "auc": auc,
-            "median_diff": median_diff[kept_pos],
-            "tgt_median": tgt_median[kept_pos],
-            "ref_median": ref_median[kept_pos],
-            "n_ref": kept_n_ref,
-            "n_tgt": kept_n_tgt,
-            "pct_ref": pct_ref[kept_pos],
-            "pct_tgt": pct_tgt[kept_pos],
-        }
-    )
+    return pd.DataFrame(rows)
 
 
 def _component_groups(
