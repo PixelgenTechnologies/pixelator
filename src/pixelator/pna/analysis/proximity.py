@@ -9,6 +9,7 @@ from typing import Callable, List, Literal
 import numpy as np
 import pandas as pd
 import polars as pl
+from scipy import sparse
 from scipy.stats import mannwhitneyu
 from statsmodels.stats.multitest import multipletests
 
@@ -602,6 +603,60 @@ def _factorize_marker_pairs(
     return valid, pair_idx, pair_m1, pair_m2
 
 
+_MWU_CHUNK_SIZE = 256
+
+
+def _sparse_row_medians(csr: sparse.csr_matrix) -> np.ndarray:
+    """Compute exact per-row medians of a CSR matrix with signed non-zero values.
+
+    Implicit zeros sit between negative and positive entries in sorted order.
+    Rows where both median positions fall inside the zero block return 0.0
+    without sorting.
+    """
+    n_rows, n_cols = csr.shape
+    medians = np.zeros(n_rows, dtype=np.float64)
+    if n_rows == 0 or n_cols == 0 or csr.nnz == 0:
+        return medians
+
+    indptr = csr.indptr
+    data = csr.data
+    r_lo = (n_cols - 1) // 2
+    r_hi = n_cols // 2
+
+    nnz_per_row = np.diff(indptr)
+    zeros_per_row = n_cols - nnz_per_row
+
+    # Prefix sum of negative entries gives per-row negative counts in O(nnz).
+    neg_prefix = np.empty(len(data) + 1, dtype=np.int64)
+    neg_prefix[0] = 0
+    np.cumsum(data < 0.0, dtype=np.int64, out=neg_prefix[1:])
+    neg_per_row = neg_prefix[indptr[1:]] - neg_prefix[indptr[:-1]]
+
+    zero_covers_median = (neg_per_row <= r_lo) & (r_hi < neg_per_row + zeros_per_row)
+    needs_sort = np.flatnonzero((nnz_per_row > 0) & ~zero_covers_median)
+
+    for row_idx in needs_sort:
+        sorted_nz = np.sort(data[indptr[row_idx] : indptr[row_idx + 1]])
+        n_neg = int(neg_per_row[row_idx])
+        n_zero = int(zeros_per_row[row_idx])
+        v_lo = (
+            sorted_nz[r_lo]
+            if r_lo < n_neg
+            else (0.0 if r_lo < n_neg + n_zero else sorted_nz[r_lo - n_zero])
+        )
+        if r_hi == r_lo:
+            medians[row_idx] = v_lo
+        else:
+            v_hi = (
+                sorted_nz[r_hi]
+                if r_hi < n_neg
+                else (0.0 if r_hi < n_neg + n_zero else sorted_nz[r_hi - n_zero])
+            )
+            medians[row_idx] = 0.5 * (v_lo + v_hi)
+
+    return medians
+
+
 def _differential_target_padded(
     target_data: pd.DataFrame,
     reference: str,
@@ -628,23 +683,31 @@ def _differential_target_padded(
 
     comp_vals = target_data["component"].to_numpy()
     metric_vals = target_data[metric].to_numpy(dtype=np.float64, na_value=np.nan)
-    non_nan = ~np.isnan(metric_vals)
+    nonzero_valid = ~np.isnan(metric_vals) & (metric_vals != 0.0)
 
-    ref_mat = np.zeros((n_pairs, n_ref), dtype=np.float64)
+    # _collapse_duplicate_scores guarantees unique (pair, component) entries,
+    # so CSR construction never sums duplicate coordinates.
     ref_col = pd.Index(ref_components).get_indexer(comp_vals)
-    in_ref = (ref_col >= 0) & non_nan
-    ref_mat[pair_idx[in_ref], ref_col[in_ref]] = metric_vals[in_ref]
+    in_ref = (ref_col >= 0) & nonzero_valid
+    ref_csr = sparse.csr_matrix(
+        (metric_vals[in_ref], (pair_idx[in_ref], ref_col[in_ref])),
+        shape=(n_pairs, n_ref),
+        dtype=np.float64,
+    )
 
-    tgt_mat = np.zeros((n_pairs, n_tgt), dtype=np.float64)
     tgt_col = pd.Index(tgt_components).get_indexer(comp_vals)
-    in_tgt = (tgt_col >= 0) & non_nan
-    tgt_mat[pair_idx[in_tgt], tgt_col[in_tgt]] = metric_vals[in_tgt]
+    in_tgt = (tgt_col >= 0) & nonzero_valid
+    tgt_csr = sparse.csr_matrix(
+        (metric_vals[in_tgt], (pair_idx[in_tgt], tgt_col[in_tgt])),
+        shape=(n_pairs, n_tgt),
+        dtype=np.float64,
+    )
 
-    ref_median = np.median(ref_mat, axis=1)
-    tgt_median = np.median(tgt_mat, axis=1)
+    ref_median = _sparse_row_medians(ref_csr)
+    tgt_median = _sparse_row_medians(tgt_csr)
     median_diff = tgt_median - ref_median
-    pct_ref = _detection_rates(np.count_nonzero(ref_mat, axis=1), n_ref)
-    pct_tgt = _detection_rates(np.count_nonzero(tgt_mat, axis=1), n_tgt)
+    pct_ref = _detection_rates(np.diff(ref_csr.indptr), n_ref)
+    pct_tgt = _detection_rates(np.diff(tgt_csr.indptr), n_tgt)
 
     pct_max = np.maximum(pct_ref, pct_tgt)
     pct_min = np.minimum(pct_ref, pct_tgt)
@@ -653,41 +716,48 @@ def _differential_target_padded(
         & (pct_max >= min_pct)
         & ((pct_max - pct_min) >= min_diff_pct)
     )
-    if not bool(keep.any()):
+    keep_rows = np.flatnonzero(keep)
+    n_kept = len(keep_rows)
+    if n_kept == 0:
         return None
 
-    mwu = mannwhitneyu(
-        ref_mat[keep],
-        tgt_mat[keep],
-        alternative="two-sided",
-        use_continuity=True,
-        method="asymptotic",
-        axis=1,
-    )
-    u_stat = np.atleast_1d(np.asarray(mwu.statistic, dtype=np.float64))
-    p_value = np.atleast_1d(np.asarray(mwu.pvalue, dtype=np.float64))
+    u_stat = np.empty(n_kept, dtype=np.float64)
+    p_value = np.empty(n_kept, dtype=np.float64)
+    for start in range(0, n_kept, _MWU_CHUNK_SIZE):
+        end = min(start + _MWU_CHUNK_SIZE, n_kept)
+        chunk_rows = keep_rows[start:end]
+        mwu = mannwhitneyu(
+            ref_csr[chunk_rows].toarray(),
+            tgt_csr[chunk_rows].toarray(),
+            alternative="two-sided",
+            use_continuity=True,
+            method="asymptotic",
+            axis=1,
+        )
+        u_stat[start:end] = np.atleast_1d(np.asarray(mwu.statistic, dtype=np.float64))
+        p_value[start:end] = np.atleast_1d(np.asarray(mwu.pvalue, dtype=np.float64))
+
     # Every value tied makes the null variance zero, so the approximation is
     # undefined. The groups do not differ.
     p_value = np.where(np.isnan(p_value), 1.0, p_value)
     auc = u_stat / (n_ref * n_tgt)
-    n_kept = int(np.count_nonzero(keep))
 
     return pd.DataFrame(
         {
-            "marker_1": pair_m1[keep],
-            "marker_2": pair_m2[keep],
+            "marker_1": pair_m1[keep_rows],
+            "marker_2": pair_m2[keep_rows],
             "reference": reference,
             "target": target,
             "u_stat": u_stat,
             "p_value": p_value,
             "auc": auc,
-            "median_diff": median_diff[keep],
-            "tgt_median": tgt_median[keep],
-            "ref_median": ref_median[keep],
+            "median_diff": median_diff[keep_rows],
+            "tgt_median": tgt_median[keep_rows],
+            "ref_median": ref_median[keep_rows],
             "n_ref": np.full(n_kept, n_ref, dtype=np.int64),
             "n_tgt": np.full(n_kept, n_tgt, dtype=np.int64),
-            "pct_ref": pct_ref[keep],
-            "pct_tgt": pct_tgt[keep],
+            "pct_ref": pct_ref[keep_rows],
+            "pct_tgt": pct_tgt[keep_rows],
         }
     )
 

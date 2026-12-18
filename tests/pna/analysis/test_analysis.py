@@ -11,11 +11,14 @@ import pandas as pd
 import polars as pl
 import pytest
 from pandas.testing import assert_frame_equal
+from scipy import sparse
 from scipy.stats import mannwhitneyu
 from statsmodels.stats.multitest import multipletests
 
 from pixelator.pna.analysis.analysis import ProximityAnalysis
 from pixelator.pna.analysis.proximity import (
+    _MWU_CHUNK_SIZE,
+    _sparse_row_medians,
     calculate_differential_proximity,
     jcs_with_analytical_stats_from_edgelist,
 )
@@ -1227,6 +1230,97 @@ def test_calculate_differential_proximity_target_equals_reference():
     assert result.loc[0, "n_ref"] == 10
     assert result.loc[0, "n_tgt"] == 10
     assert result.loc[0, "p_value"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("n_cols", [1, 2, 3, 4, 5, 10, 11])
+def test_sparse_row_medians_matches_dense_across_signed_patterns(n_cols):
+    """Sparse row medians match np.median for odd/even widths and signed patterns."""
+    rng = np.random.default_rng(100 + n_cols)
+    rows = [
+        np.zeros(n_cols),
+        -np.arange(1, n_cols + 1, dtype=np.float64),
+        np.arange(1, n_cols + 1, dtype=np.float64),
+    ]
+    # Add mixed signed rows across sparsity levels, including zero-straddling medians.
+    for density in (0.15, 0.4, 0.6, 0.85, 1.0):
+        for shift in (-2.0, 0.0, 2.0):
+            vals = rng.normal(shift, 1.5, size=n_cols)
+            mask = rng.random(n_cols) < density
+            row = np.where(mask, vals, 0.0)
+            rows.append(row)
+    # Explicit boundary rows when n_cols >= 4: (-, -, 0, +) and (-, 0, +, +).
+    if n_cols >= 4:
+        r_neg_zero = np.zeros(n_cols)
+        r_neg_zero[: n_cols // 2] = -np.arange(1, n_cols // 2 + 1)
+        r_neg_zero[-1] = 5.0
+        rows.append(r_neg_zero)
+
+        r_zero_pos = np.zeros(n_cols)
+        r_zero_pos[0] = -5.0
+        r_zero_pos[-(n_cols // 2) :] = np.arange(1, n_cols // 2 + 1)
+        rows.append(r_zero_pos)
+
+    dense = np.vstack(rows)
+    csr = sparse.csr_matrix(dense)
+    csr.eliminate_zeros()
+
+    np.testing.assert_allclose(
+        _sparse_row_medians(csr), np.median(dense, axis=1), rtol=0.0, atol=0.0
+    )
+
+
+def test_calculate_differential_proximity_multi_chunk_matches_reference():
+    """Surviving pairs spanning multiple MWU chunks (with a trailing 1-row chunk) match."""
+    rng = np.random.default_rng(777)
+    n_pairs = _MWU_CHUNK_SIZE + 1
+    ref_comps = [f"r{i}" for i in range(10)]
+    tgt_comps = [f"t{i}" for i in range(11)]
+    records = []
+    for p in range(n_pairs):
+        m1 = f"M{p:04d}"
+        m2 = f"N{p:04d}"
+        for c in ref_comps:
+            if rng.random() < 0.6:
+                records.append(
+                    {
+                        "component": c,
+                        "group": "R",
+                        "marker_1": m1,
+                        "marker_2": m2,
+                        "log2_ratio": float(rng.normal(-0.5, 1.0)),
+                    }
+                )
+        for c in tgt_comps:
+            if rng.random() < 0.6:
+                records.append(
+                    {
+                        "component": c,
+                        "group": "T",
+                        "marker_1": m1,
+                        "marker_2": m2,
+                        "log2_ratio": float(rng.normal(1.0, 1.0)),
+                    }
+                )
+    proximity = pd.DataFrame(records)
+
+    actual = calculate_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method="fdr_bh",
+    )
+    expected = _reference_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method="fdr_bh",
+    )
+    assert len(actual) == n_pairs
+    assert_frame_equal(actual, expected, check_exact=True)
 
 
 @pytest.mark.parametrize(
