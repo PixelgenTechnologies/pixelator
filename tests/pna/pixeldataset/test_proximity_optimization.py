@@ -855,6 +855,19 @@ class TestProximityTensorPath:
             atol=1e-12,
         )
 
+        # Unique obs.index covering only one sample must fail rather than copying
+        # sample_a's labels onto sample_b's matching component IDs.
+        obs_one_sample = obs[obs["sample"] == "sample_a"]
+        assert obs_one_sample.index.is_unique
+        with pytest.raises(ValueError, match="missing \\(sample, component\\)"):
+            tensor.summarize("log2_ratio", group_vars="cell_type", obs=obs_one_sample)
+
+        # Unique obs.index without a sample column cannot disambiguate duplicate
+        # component IDs across samples and must fail explicitly.
+        obs_no_sample = obs_one_sample.drop(columns=["sample"])
+        with pytest.raises(ValueError, match="must include a 'sample' column"):
+            tensor.summarize("log2_ratio", group_vars="cell_type", obs=obs_no_sample)
+
     def test_tensor_respects_stored_proximity_table_when_calculate_from_edgelist_false(
         self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
     ):

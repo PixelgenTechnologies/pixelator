@@ -325,10 +325,7 @@ def _build_group_frame(
     extra_cols = [col for col in group_cols if col != "sample"]
 
     if "sample" in group_cols:
-        if obs is not None and "sample" in obs.columns:
-            extra_cols = group_cols
-        else:
-            data["sample"] = list(samples)
+        data["sample"] = list(samples)
 
     if extra_cols:
         if obs is None:
@@ -340,16 +337,7 @@ def _build_group_frame(
             raise ValueError(
                 f"obs is missing required group_vars column(s): {sorted(missing_cols)}."
             )
-        if obs.index.is_unique:
-            missing_components = [comp for comp in components if comp not in obs.index]
-            if missing_components:
-                raise ValueError(
-                    f"obs is missing component(s) present in tensor: {missing_components[:5]}."
-                )
-            aligned = obs.loc[list(components), extra_cols]
-            for col in extra_cols:
-                data[col] = aligned[col].to_numpy()
-        elif "sample" in obs.columns:
+        if "sample" in obs.columns:
             obs_keys = pd.DataFrame(
                 {
                     "_sample": obs["sample"].astype(str).to_numpy(),
@@ -369,14 +357,27 @@ def _build_group_frame(
             )
             missing_mask = merged["_merge"] != "both"
             if missing_mask.any():
-                missing_components = merged.loc[missing_mask, "_component"].tolist()
+                missing_pairs = list(
+                    zip(
+                        merged.loc[missing_mask, "_sample"].tolist(),
+                        merged.loc[missing_mask, "_component"].tolist(),
+                        strict=True,
+                    )
+                )
                 raise ValueError(
-                    f"obs is missing component(s) present in tensor: {missing_components[:5]}."
+                    f"obs is missing (sample, component) pair(s) present in tensor: {missing_pairs[:5]}."
                 )
             for col in extra_cols:
                 data[col] = merged[col].to_numpy()
         else:
-            dedup_obs = obs[~obs.index.duplicated(keep="first")]
+            if len(set(components)) < len(components):
+                raise ValueError(
+                    "obs must include a 'sample' column when the tensor contains "
+                    "duplicate component IDs across samples."
+                )
+            dedup_obs = (
+                obs if obs.index.is_unique else obs[~obs.index.duplicated(keep="first")]
+            )
             missing_components = [
                 comp for comp in components if comp not in dedup_obs.index
             ]
