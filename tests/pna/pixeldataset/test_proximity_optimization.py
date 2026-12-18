@@ -5,7 +5,9 @@ Covers:
    the M x M self-join while keeping component edge totals exact.
 2. Single-scan `directed_pairs` SQL, cancellation-free Hypergeometric moments,
    and `scipy.special.erfc` p-values.
-3. Compatibility across `v1.0.0+` and `v2.0.0+` `.pxl` storage formats.
+3. Compact `(C, P)` `ProximityTensor` path (sparse scan + chunked NumPy
+   scoring) and cohort `summarize()` parity with tabular outputs.
+4. Compatibility across `v1.0.0+` and `v2.0.0+` `.pxl` storage formats.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
@@ -26,14 +28,20 @@ from scipy.stats import norm
 from pixelator.common.duckdb_utils import connect_duckdb
 from pixelator.pna.analysis.analytical_proximity_query_helper import (
     add_join_count_p,
+    directed_pair_counts_query,
     jcs_with_analytical_stats,
 )
 from pixelator.pna.analysis.proximity import (
     filter_proximity_scores,
     jcs_with_analytical_stats_from_edgelist,
+    summarize_proximity_scores,
 )
-from pixelator.pna.pixeldataset import PNAPixelDataset
+from pixelator.pna.pixeldataset import PNAPixelDataset, ProximityTensor
 from pixelator.pna.pixeldataset.io import PixelFileWriter, QueryBuilder, copy_databases
+from pixelator.pna.pixeldataset.proximity import ALL_PROXIMITY_TENSOR_METRICS
+from pixelator.pna.pixeldataset.proximity_tensor import (
+    compute_proximity_tensor_from_directed_pairs,
+)
 from tests.pna.pixeldataset.ann_data_test_helpers import make_test_adata
 
 _KEY_COLS = ["sample", "component", "marker_1", "marker_2"]
@@ -96,26 +104,36 @@ class TestNumericalStabilityAndEdgeCases:
             }
         )
         sql, params = jcs_with_analytical_stats(add_log2_ratio=True)
+        dp_sql, dp_params = directed_pair_counts_query()
         with connect_duckdb() as con:
             con.register("edgelist", edgelist.to_arrow())
             sql_res = add_join_count_p(con.sql(sql, params=params).pl()).to_pandas()
+            dp = con.sql(dp_sql, params=dp_params).pl()
 
-        indexed = sql_res.set_index(["marker_1", "marker_2"])
-        for (m1, m2), (e1_a, e2_a, e1_b, e2_b, is_self) in {
-            ("A", "A"): (199_999, 199_999, 199_999, 199_999, True),
-            ("A", "B"): (199_999, 199_999, 1, 1, False),
-            ("B", "B"): (1, 1, 1, 1, True),
-        }.items():
-            exp_mean, exp_sd = _exact_hypergeom_unordered_moments(
-                200_000, e1_a, e2_a, e1_b, e2_b, is_self=is_self
-            )
-            row = indexed.loc[(m1, m2)]
-            assert row["join_count_expected_mean"] == pytest.approx(
-                exp_mean, rel=1e-14, abs=1e-14
-            ), f"sql mean mismatch for {(m1, m2)}"
-            assert row["join_count_expected_sd"] == pytest.approx(
-                exp_sd, rel=1e-13, abs=1e-15
-            ), f"sql sd mismatch for {(m1, m2)}"
+        tensor = compute_proximity_tensor_from_directed_pairs(
+            dp,
+            metrics=ALL_PROXIMITY_TENSOR_METRICS,
+            dtype="float64",
+        )
+        tensor_res = tensor.to_df()
+
+        for label, frame in [("sql", sql_res), ("tensor", tensor_res)]:
+            indexed = frame.set_index(["marker_1", "marker_2"])
+            for (m1, m2), (e1_a, e2_a, e1_b, e2_b, is_self) in {
+                ("A", "A"): (199_999, 199_999, 199_999, 199_999, True),
+                ("A", "B"): (199_999, 199_999, 1, 1, False),
+                ("B", "B"): (1, 1, 1, 1, True),
+            }.items():
+                exp_mean, exp_sd = _exact_hypergeom_unordered_moments(
+                    200_000, e1_a, e2_a, e1_b, e2_b, is_self=is_self
+                )
+                row = indexed.loc[(m1, m2)]
+                assert row["join_count_expected_mean"] == pytest.approx(
+                    exp_mean, rel=1e-14, abs=1e-14
+                ), f"{label} mean mismatch for {(m1, m2)}"
+                assert row["join_count_expected_sd"] == pytest.approx(
+                    exp_sd, rel=1e-13, abs=1e-15
+                ), f"{label} sd mismatch for {(m1, m2)}"
 
     def test_zero_variance_single_edge_and_homogeneous_components(self):
         """E=1 and all-(A, A) components yield sd=0 with finite z and p=1."""
@@ -128,17 +146,33 @@ class TestNumericalStabilityAndEdgeCases:
             }
         )
         sql, params = jcs_with_analytical_stats(add_log2_ratio=True)
+        dp_sql, dp_params = directed_pair_counts_query()
         with connect_duckdb() as con:
             con.register("edgelist", edgelist.to_arrow())
             sql_df = add_join_count_p(con.sql(sql, params=params).pl()).to_pandas()
+            dp = con.sql(dp_sql, params=dp_params).pl()
 
-        assert np.isfinite(sql_df["join_count_expected_mean"]).all()
-        assert np.isfinite(sql_df["join_count_expected_sd"]).all()
-        assert np.isfinite(sql_df["join_count_z"]).all()
-        assert np.isfinite(sql_df["join_count_p"]).all()
-        assert (sql_df["join_count_expected_sd"] == 0.0).all()
-        assert (sql_df["join_count_z"] == 0.0).all()
-        assert (sql_df["join_count_p"] == 1.0).all()
+        tensor_df = compute_proximity_tensor_from_directed_pairs(
+            dp,
+            metrics=ALL_PROXIMITY_TENSOR_METRICS,
+            dtype="float64",
+        ).to_df()
+
+        for frame in (sql_df, tensor_df):
+            assert np.isfinite(frame["join_count_expected_mean"]).all()
+            assert np.isfinite(frame["join_count_expected_sd"]).all()
+            assert np.isfinite(frame["join_count_z"]).all()
+            assert np.isfinite(frame["join_count_p"]).all()
+            assert (frame["join_count_expected_sd"] == 0.0).all()
+            assert (frame["join_count_z"] == 0.0).all()
+            assert (frame["join_count_p"] == 1.0).all()
+
+        assert_frame_equal(
+            _sort_by_key(sql_df)[_KEY_COLS + _SCORE_COLS],
+            _sort_by_key(tensor_df)[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
 
     def test_add_join_count_p_erfc_matches_norm_sf_including_tails(self):
         """`add_join_count_p` matches `2 * norm.sf(|z|)` across [0, 38] and empty."""
@@ -197,14 +231,6 @@ class TestNumericalStabilityAndEdgeCases:
                 con.register("edgelist", non_empty.to_arrow())
                 res_f = con.sql(sql_f, params=params_f).pl()
             assert res_f.height == 0
-
-    def test_query_builder_single_component_uses_equality(self):
-        """Single-component analytical query keeps `component = $components` for zonemap pruning."""
-        query = QueryBuilder().proximity_query(
-            ["c1"], None, calculate_from_edgelist=True
-        )
-        assert "component = $components" in query.sql
-        assert query.params["components"] == "c1"
 
     def test_jcs_from_edgelist_all_markers_filtered_returns_empty_schema(self):
         """`jcs_with_analytical_stats_from_edgelist` handles all-filtered markers."""
@@ -392,16 +418,301 @@ class TestFilterPushdownParity:
         with pytest.raises(ValueError, match="background_threshold_pct"):
             pna_pxl_dataset.proximity(background_threshold_pct=float("nan"))
 
-    def test_multi_sample_duplicate_component_ids_isolate_thresholds(
+    def test_query_builder_single_component_uses_equality(self):
+        """Single-component analytical query keeps `component = $components` for zonemap pruning."""
+        query = QueryBuilder().proximity_query(
+            ["c1"], None, calculate_from_edgelist=True
+        )
+        assert "component = $components" in query.sql
+        assert query.params["components"] == "c1"
+
+
+class TestProximityTensorPath:
+    """Verify compact `(C, P)` tensor parity, float32 precision, and summarize."""
+
+    @pytest.mark.parametrize(
+        "min_marker_count,background_threshold_pct,chunk_size",
+        [
+            (None, None, 2),
+            (10, None, 1),
+            (None, 0.001, 3),
+            (10, 0.001, 32),
+        ],
+    )
+    def test_tensor_matches_tabular_across_filters_and_chunks(
+        self,
+        pna_pxl_dataset: PNAPixelDataset,
+        min_marker_count: int | None,
+        background_threshold_pct: float | None,
+        chunk_size: int,
+    ):
+        """Float64 `(C, P)` tensor matches tabular output across all 6 metrics."""
+        prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True,
+            add_marker_counts=False,
+            min_marker_count=min_marker_count,
+            background_threshold_pct=background_threshold_pct,
+        )
+        tabular = prox.to_df()
+        tensor = prox.to_tensor(
+            metrics=ALL_PROXIMITY_TENSOR_METRICS,
+            dtype="float64",
+            chunk_size=chunk_size,
+        )
+
+        assert isinstance(tensor, ProximityTensor)
+        assert int(tensor.detected.sum()) == len(tabular)
+        assert tensor.shape == (tensor.n_components, tensor.n_pairs)
+        assert len(tensor.marker_pairs) == tensor.n_pairs
+        # Undetected entries are cleanly zeroed (and p=1.0).
+        if not tensor.detected.all():
+            undet = ~tensor.detected
+            assert (tensor.get_metric("log2_ratio")[undet] == 0.0).all()
+            assert (tensor.get_metric("join_count_z")[undet] == 0.0).all()
+            assert (tensor.get_metric("join_count")[undet] == 0).all()
+            assert (tensor.get_metric("join_count_p")[undet] == 1.0).all()
+
+        expanded = tensor.to_df()
+        assert_frame_equal(
+            _sort_by_key(expanded)[_KEY_COLS + _SCORE_COLS],
+            _sort_by_key(tabular)[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_tensor_marker_and_component_subset_parity(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """Tensor respects dataset component and marker filters while keeping E exact."""
+        components = sorted(pna_pxl_dataset.components())[:2]
+        markers = ["CD3e", "CD45RA", "CD44", "B2M"]
+        prox = pna_pxl_dataset.filter(components=components, markers=markers).proximity(
+            calculate_from_edgelist=True,
+            add_marker_counts=False,
+        )
+        tabular = prox.to_df()
+        tensor = prox.to_tensor(metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64")
+
+        assert set(tensor.components) == set(components)
+        assert set(tensor.markers) <= set(markers)
+        assert_frame_equal(
+            _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
+            _sort_by_key(tabular)[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_tensor_float32_accuracy_and_float64_pvalues(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """Float32 keeps z/log2 accurate to ~1e-6 while preserving float64 p-values."""
+        prox = pna_pxl_dataset.proximity(calculate_from_edgelist=True)
+        t64 = prox.to_tensor(
+            metrics=("log2_ratio", "join_count_z", "join_count_p"),
+            dtype="float64",
+        )
+        t32 = prox.to_tensor(
+            metrics=("log2_ratio", "join_count_z", "join_count_p"),
+            dtype="float32",
+        )
+
+        assert t32.get_metric("log2_ratio").dtype == np.float32
+        assert t32.get_metric("join_count_z").dtype == np.float32
+        # p-values must remain float64 so |z| > 13 does not underflow to 0.
+        assert t32.get_metric("join_count_p").dtype == np.float64
+
+        np.testing.assert_allclose(
+            t32.get_metric("log2_ratio"),
+            t64.get_metric("log2_ratio"),
+            rtol=1e-6,
+            atol=1e-6,
+        )
+        np.testing.assert_allclose(
+            t32.get_metric("join_count_z"),
+            t64.get_metric("join_count_z"),
+            rtol=1e-6,
+            atol=1e-6,
+        )
+        np.testing.assert_allclose(
+            t32.get_metric("join_count_p"),
+            t64.get_metric("join_count_p"),
+            rtol=1e-14,
+            atol=1e-300,
+        )
+
+    @pytest.mark.parametrize("proximity_metric", ["log2_ratio", "join_count_z"])
+    @pytest.mark.parametrize("summary_stat", ["mean", "median"])
+    @pytest.mark.parametrize("include_missing_obs", [True, False])
+    def test_tensor_summarize_matches_summarize_proximity_scores(
+        self,
+        pna_pxl_dataset: PNAPixelDataset,
+        proximity_metric: str,
+        summary_stat: str,
+        include_missing_obs: bool,
+    ):
+        """`ProximityTensor.summarize()` matches `summarize_proximity_scores()`."""
+        prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True,
+            add_marker_counts=False,
+            min_marker_count=10,
+        )
+        tabular = prox.to_df()
+        tensor = prox.to_tensor(dtype="float64")
+
+        expected = summarize_proximity_scores(
+            tabular,
+            proximity_metric=proximity_metric,  # type: ignore[arg-type]
+            summary_stat=summary_stat,  # type: ignore[arg-type]
+            include_missing_obs=include_missing_obs,
+        )
+        actual = tensor.summarize(
+            proximity_metric=proximity_metric,  # type: ignore[arg-type]
+            summary_stat=summary_stat,  # type: ignore[arg-type]
+            include_missing_obs=include_missing_obs,
+        )
+
+        assert_frame_equal(
+            actual.sort_values(["marker_1", "marker_2"]).reset_index(drop=True),
+            expected.sort_values(["marker_1", "marker_2"]).reset_index(drop=True),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_tensor_summarize_with_group_vars_and_obs(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """`ProximityTensor.summarize()` supports `sample` and `obs` group columns."""
+        prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True,
+            add_marker_counts=False,
+            background_threshold_pct=0.005,
+        )
+        tabular = prox.to_df()
+        tensor = prox.to_tensor(dtype="float64")
+
+        obs = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        ).obs.copy()
+        cell_types = ["T", "B", "T", "B", "T"][: len(obs)]
+        obs["cell_type"] = cell_types
+        tabular["cell_type"] = tabular["component"].map(obs["cell_type"])
+
+        # Group by sample without needing obs.
+        by_sample_actual = tensor.summarize("log2_ratio", group_vars="sample")
+        by_sample_expected = summarize_proximity_scores(
+            tabular, proximity_metric="log2_ratio", group_vars="sample"
+        )
+        assert_frame_equal(
+            by_sample_actual.sort_values(
+                ["sample", "marker_1", "marker_2"]
+            ).reset_index(drop=True),
+            by_sample_expected.sort_values(
+                ["sample", "marker_1", "marker_2"]
+            ).reset_index(drop=True),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+        # Group by cell_type using obs.
+        by_ct_actual = tensor.summarize(
+            "join_count_z",
+            group_vars="cell_type",
+            obs=obs,
+            summary_stat="median",
+        )
+        by_ct_expected = summarize_proximity_scores(
+            tabular,
+            proximity_metric="join_count_z",
+            group_vars="cell_type",
+            summary_stat="median",
+        )
+        assert_frame_equal(
+            by_ct_actual.sort_values(["cell_type", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            by_ct_expected.sort_values(
+                ["cell_type", "marker_1", "marker_2"]
+            ).reset_index(drop=True),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_multi_sample_pushdown_and_tensor_summarize(
         self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
     ):
-        """Duplicate component IDs across samples isolate threshold pushdown by sample."""
+        """Multi-sample datasets match across pushdown, tensor, and grouped summarize."""
         base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
         base_adata = pna_pxl_dataset.adata(
             add_clr_transform=False, add_log1p_transform=False
         )
         base_meta = next(iter(pna_pxl_dataset.metadata().values()))
 
+        sample_paths: list[Path] = []
+        for idx, sample_name in enumerate(("sample_a", "sample_b")):
+            suffix = f"_s{idx}"
+            edges = base_edges.with_columns(component=pl.col("component") + suffix)
+            obs = base_adata.obs.copy()
+            obs.index = [f"{c}{suffix}" for c in obs.index]
+            if "sample" in obs.columns:
+                obs = obs.drop(columns=["sample"])
+            adata = make_test_adata(
+                obs.index.tolist(),
+                base_adata.var_names.tolist(),
+                x=np.asarray(base_adata.X),
+            )
+            meta = dict(base_meta)
+            meta["sample_name"] = sample_name
+            out_path = tmp_path / f"{sample_name}.pxl"
+            with PixelFileWriter(out_path, exits_ok=True) as writer:
+                writer.write_edgelist(edges)
+                writer.write_adata(adata)
+                writer.write_metadata(meta)
+            sample_paths.append(out_path)
+
+        multi_ds = PNAPixelDataset.from_pxl_files(sample_paths)
+        prox = multi_ds.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=10,
+            background_threshold_pct=0.005,
+        )
+        tabular = prox.to_df()
+        tensor = prox.to_tensor(metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64")
+
+        assert set(tensor.samples) == {"sample_a", "sample_b"}
+        assert len(prox) == len(tabular)
+        assert_frame_equal(
+            _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
+            _sort_by_key(tabular)[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+        actual_summary = tensor.summarize("log2_ratio", group_vars="sample")
+        expected_summary = summarize_proximity_scores(
+            tabular, proximity_metric="log2_ratio", group_vars="sample"
+        )
+        assert_frame_equal(
+            actual_summary.sort_values(["sample", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            expected_summary.sort_values(
+                ["sample", "marker_1", "marker_2"]
+            ).reset_index(drop=True),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_multi_sample_duplicate_component_ids_isolate_counts_and_thresholds(
+        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
+    ):
+        """Duplicate component IDs across samples never crash or leak across samples."""
+        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
+        base_adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
+
+        # Pick 2 components and 3 markers present in both.
         comp_ids = base_adata.obs_names[:2].tolist()
         markers = base_adata.var_names[:3].tolist()
         edges_sub = base_edges.filter(
@@ -415,6 +726,8 @@ class TestFilterPushdownParity:
         assert len(present_markers) >= 2
         m_a, m_b = present_markers[0], present_markers[1]
 
+        # Give sample_a high count for m_a (low for m_b) and sample_b the opposite,
+        # using the exact same component IDs in both samples.
         counts_a = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
         counts_b = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
         counts_a[:, present_markers.index(m_a)] = 100
@@ -427,11 +740,12 @@ class TestFilterPushdownParity:
             adata = make_test_adata(comp_ids, present_markers, x=x_mat)
             meta = dict(base_meta)
             meta["sample_name"] = sample_name
-            out_path = tmp_path / f"{sample_name}_dup_push.pxl"
+            out_path = tmp_path / f"{sample_name}_dup.pxl"
             with PixelFileWriter(out_path, exits_ok=True) as writer:
                 writer.write_edgelist(edges_sub)
                 writer.write_adata(adata)
                 writer.write_metadata(meta)
+            # Also write a precomputed proximity table so both edgelist and table paths run.
             single_ds = PNAPixelDataset.from_files(out_path)
             precomputed = (
                 single_ds.proximity(
@@ -491,6 +805,144 @@ class TestFilterPushdownParity:
                 atol=1e-12,
             )
 
+        # 3. Tensor path must isolate passing_markers by (sample, component) for both
+        #    calculate_from_edgelist=True and calculate_from_edgelist=False, and
+        #    support obs-based summarize even with duplicate component IDs in obs.index.
+        for calc_from_edges in (True, False):
+            prox_t = multi_ds.proximity(
+                calculate_from_edgelist=calc_from_edges,
+                min_marker_count=20,
+                background_threshold_pct=0.1,
+            )
+            tensor = prox_t.to_tensor(
+                metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+            )
+            assert_frame_equal(
+                _sort_by_key(tensor.to_df())[_KEY_COLS + _SCORE_COLS],
+                expected_filtered[_KEY_COLS + _SCORE_COLS],
+                rtol=1e-12,
+                atol=1e-12,
+            )
+
+        prox_edges = multi_ds.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=20,
+            background_threshold_pct=0.1,
+        )
+        tensor = prox_edges.to_tensor(
+            metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+        )
+
+        obs = multi_ds.adata(add_clr_transform=False, add_log1p_transform=False).obs
+        obs = obs.copy()
+        obs["cell_type"] = np.where(obs["sample"] == "sample_a", "T", "B")
+        actual_ct = tensor.summarize("log2_ratio", group_vars="cell_type", obs=obs)
+        expected_tabular = expected_filtered.copy()
+        expected_tabular["cell_type"] = np.where(
+            expected_tabular["sample"] == "sample_a", "T", "B"
+        )
+        expected_ct = summarize_proximity_scores(
+            expected_tabular, proximity_metric="log2_ratio", group_vars="cell_type"
+        )
+        assert_frame_equal(
+            actual_ct.sort_values(["cell_type", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            expected_ct.sort_values(["cell_type", "marker_1", "marker_2"]).reset_index(
+                drop=True
+            ),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_tensor_respects_stored_proximity_table_when_calculate_from_edgelist_false(
+        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
+    ):
+        """`to_tensor()` reads stored `proximity` table when `calculate_from_edgelist=False`."""
+        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
+        base_adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
+
+        # Write a stored proximity table with deliberately distinct join_count_z
+        # values so recomputing from edgelist would immediately diverge.
+        stored_prox = (
+            pna_pxl_dataset.proximity(
+                calculate_from_edgelist=True,
+                add_marker_counts=False,
+                add_logratio=False,
+            )
+            .to_polars()
+            .drop("sample")
+            .with_columns(
+                join_count_z=pl.lit(42.5),
+                join_count_p=pl.lit(0.125),
+            )
+        )
+        out_path = tmp_path / "stored_prox_tensor.pxl"
+        with PixelFileWriter(out_path, exits_ok=True) as writer:
+            writer.write_edgelist(base_edges)
+            writer.write_adata(base_adata)
+            writer.write_proximity(stored_prox)
+            writer.write_metadata(base_meta)
+
+        ds = PNAPixelDataset.from_files(out_path)
+        prox = ds.proximity(
+            calculate_from_edgelist=False,
+            min_marker_count=10,
+            background_threshold_pct=0.001,
+        )
+        tabular = _sort_by_key(prox.to_df())
+        tensor = prox.to_tensor(metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64")
+        tensor_df = _sort_by_key(tensor.to_df())
+
+        assert (tensor_df["join_count_z"] == 42.5).all()
+        assert (tensor_df["join_count_p"] == 0.125).all()
+        assert_frame_equal(
+            tensor_df[_KEY_COLS + _SCORE_COLS],
+            tabular[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+        empty_stored = ds.proximity(
+            calculate_from_edgelist=False, min_marker_count=10_000_000
+        ).to_tensor()
+        assert empty_stored.shape == (0, 0)
+
+    def test_tensor_empty_and_validation_errors(self, pna_pxl_dataset: PNAPixelDataset):
+        """Empty tensor and invalid parameters behave cleanly."""
+        empty_tensor = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=10_000_000,
+        ).to_tensor()
+        assert empty_tensor.shape == (0, 0)
+        assert empty_tensor.to_polars().height == 0
+        summary = empty_tensor.summarize()
+        assert summary.empty
+        assert list(summary.columns) == [
+            "marker_1",
+            "marker_2",
+            "n_cells_detected",
+            "n_cells",
+            "n_cells_missing",
+            "pct_detected",
+            "mean_log2_ratio",
+        ]
+
+        prox = pna_pxl_dataset.proximity(calculate_from_edgelist=True)
+        with pytest.raises(ValueError, match="metrics"):
+            prox.to_tensor(metrics=())
+        with pytest.raises(ValueError, match="Unsupported metric"):
+            prox.to_tensor(metrics=("not_a_metric",))  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="dtype"):
+            prox.to_tensor(dtype="float16")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="min_std"):
+            prox.to_tensor(min_std=0.0)
+        with pytest.raises(ValueError, match="chunk_size"):
+            prox.to_tensor(chunk_size=0)
+
 
 class TestV1AndV2PxlFormatCompatibility:
     """Verify full proximity compatibility on both v1.0.0+ and v2.0.0+ `.pxl` files."""
@@ -499,6 +951,7 @@ class TestV1AndV2PxlFormatCompatibility:
         self, pna_pxl_file: Path, tmp_path: Path
     ):
         """v1.0.0+, v2.0.0+ (with proximity), and v2.0.0+ (no proximity table) match."""
+        # Confirm fixture is DuckDB v1.0.0+ format.
         with duckdb.connect(str(pna_pxl_file), read_only=True) as con:
             v1_row = con.execute(
                 "SELECT tags FROM duckdb_databases() WHERE internal = false"
@@ -506,9 +959,11 @@ class TestV1AndV2PxlFormatCompatibility:
         assert v1_row is not None
         assert v1_row[0]["storage_version"] == "v1.0.0+"
 
+        # Convert to v2.0.0+ format via copy_databases.
         v2_copy = tmp_path / "v2_with_prox.pxl"
         copy_databases(pna_pxl_file, v2_copy)
 
+        # Build a v2.0.0+ .pxl file without a precomputed `proximity` table.
         v1_ds = PNAPixelDataset.from_files(pna_pxl_file)
         v2_no_prox = tmp_path / "v2_no_prox.pxl"
         with PixelFileWriter(v2_no_prox, exits_ok=True) as writer:
@@ -532,6 +987,9 @@ class TestV1AndV2PxlFormatCompatibility:
             background_threshold_pct=0.001,
         )
         ref_df = _sort_by_key(ref_prox.to_df())
+        ref_tensor = ref_prox.to_tensor(
+            metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+        )
 
         for path in (v2_copy, v2_no_prox):
             ds = PNAPixelDataset.from_files(path)
@@ -544,3 +1002,17 @@ class TestV1AndV2PxlFormatCompatibility:
             assert_frame_equal(
                 _sort_by_key(prox.to_df()), ref_df, rtol=1e-12, atol=1e-12
             )
+
+            tensor = prox.to_tensor(
+                metrics=ALL_PROXIMITY_TENSOR_METRICS, dtype="float64"
+            )
+            assert tensor.components == ref_tensor.components
+            assert tensor.markers == ref_tensor.markers
+            assert np.array_equal(tensor.detected, ref_tensor.detected)
+            for name in ALL_PROXIMITY_TENSOR_METRICS:
+                np.testing.assert_allclose(
+                    tensor.get_metric(name),
+                    ref_tensor.get_metric(name),
+                    rtol=1e-12,
+                    atol=1e-12,
+                )

@@ -47,6 +47,40 @@ def _ordered_pair_moments(side_1: str, side_2: str) -> tuple[str, str]:
     return mean, var
 
 
+def directed_pair_counts_query(
+    components: str | list[str] | set[str] | None = None,
+) -> tuple[str, dict[str, object]]:
+    """Construct a single-scan SQL query returning sparse directed pair counts.
+
+    Aggregates `edgelist` by `(sample, component, marker_1, marker_2)`, which is
+    the minimal sufficient statistic for exact edge-level analytical proximity
+    statistics.
+
+    Args:
+        components: Optional component ID(s) to include.
+
+    Returns:
+        A tuple containing the SQL query string and a dictionary of parameters.
+    """
+    normalized_components = normalize_input_to_list(components)
+    params: dict[str, object] = {}
+    component_where = where_in_or_eq(
+        "component", "components", normalized_components, params
+    )
+    sql = f"""
+    SELECT
+        sample,
+        component,
+        marker_1,
+        marker_2,
+        CAST(COUNT(*) AS UBIGINT) AS cnt
+    FROM edgelist
+    WHERE {component_where}
+    GROUP BY sample, component, marker_1, marker_2;
+    """
+    return sql, params
+
+
 def jcs_with_analytical_stats(
     components: str | list[str] | set[str] | None = None,
     markers: str | list[str] | set[str] | None = None,

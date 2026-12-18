@@ -14,6 +14,7 @@ from pixelator.common.duckdb_utils import (
     where_in_or_eq,
 )
 from pixelator.pna.analysis.analytical_proximity_query_helper import (
+    directed_pair_counts_query,
     jcs_with_analytical_stats,
 )
 
@@ -305,6 +306,14 @@ class QueryBuilder:
                         WHERE  {comp_where} AND
                                 {marker_where};
                     """
+        return Query(sql=sql, params=params)
+
+    def proximity_directed_pairs_query(
+        self,
+        components: list[str] | None,
+    ) -> Query:
+        """Build a single-scan query for sparse directed pair counts from `edgelist`."""
+        sql, params = directed_pair_counts_query(components=components)
         return Query(sql=sql, params=params)
 
     def proximity_len_query(
