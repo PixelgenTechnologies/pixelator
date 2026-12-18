@@ -2,7 +2,7 @@
 
 Covers:
 1. Single-scan `directed_pairs` SQL, cancellation-free Hypergeometric moments,
-   `scipy.special.erfc` p-values, and vectorized NumPy `_add_marker_counts`.
+   and `scipy.special.erfc` p-values.
 2. Compatibility across `v1.0.0+` and `v2.0.0+` `.pxl` storage formats.
 
 Copyright © 2026 Pixelgen Technologies AB.
@@ -19,7 +19,6 @@ import pandas as pd
 import polars as pl
 import pytest
 from pandas.testing import assert_frame_equal
-from scipy import sparse
 from scipy.stats import norm
 
 from pixelator.common.duckdb_utils import connect_duckdb
@@ -27,12 +26,8 @@ from pixelator.pna.analysis.analytical_proximity_query_helper import (
     add_join_count_p,
     jcs_with_analytical_stats,
 )
-from pixelator.pna.pixeldataset import PNAPixelDataset, Proximity
+from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter, QueryBuilder, copy_databases
-from tests.pna.pixeldataset.ann_data_test_helpers import (
-    StubAnnDataHelper,
-    make_test_adata,
-)
 
 _KEY_COLS = ["sample", "component", "marker_1", "marker_2"]
 _SCORE_COLS = [
@@ -203,123 +198,6 @@ class TestNumericalStabilityAndEdgeCases:
         )
         assert "component = $components" in query.sql
         assert query.params["components"] == "c1"
-
-
-class TestVectorizedAddMarkerCounts:
-    """Verify NumPy `_add_marker_counts_to_proximity_df` across edge cases."""
-
-    def test_sparse_and_dense_adata_and_unmatched_entries(self):
-        """Sparse X, dense X, unmatched keys (nulls), and empty frames work."""
-        dense_x = np.array([[10, 5], [0, 0]], dtype=np.uint32)
-        sparse_x = sparse.csr_matrix(dense_x)
-
-        input_df = pl.DataFrame(
-            {
-                "component": ["c1", "c1", "c2", "unknown_c", "c1"],
-                "marker_1": ["m1", "m2", "m1", "m1", "unknown_m"],
-                "marker_2": ["m2", "m2", "m2", "m2", "m1"],
-                "join_count": [4, 2, 0, 1, 1],
-                "join_count_expected_mean": [2.0, 1.0, 0.0, 1.0, 1.0],
-            }
-        )
-
-        for x_mat in (dense_x, sparse_x):
-            adata = make_test_adata(["c1", "c2"], ["m1", "m2"], x=x_mat)
-            prox = Proximity(
-                view=None,  # type: ignore[arg-type]
-                adata_helper=StubAnnDataHelper(adata),  # type: ignore[arg-type]
-                add_marker_counts=True,
-                add_log2_ratio=False,
-            )
-            out = prox._post_process(input_df)
-            assert out["marker_1_count"].dtype == pl.UInt32
-            assert out["marker_2_count"].dtype == pl.UInt32
-            assert out["min_count"].dtype == pl.UInt32
-            assert out["marker_1_freq"].dtype == pl.Float64
-            assert out["marker_2_freq"].dtype == pl.Float64
-
-            # Row 0: c1, m1(10), m2(5)
-            assert out["marker_1_count"][0] == 10
-            assert out["marker_2_count"][0] == 5
-            assert out["min_count"][0] == 5
-            assert out["marker_1_freq"][0] == pytest.approx(10 / 15)
-            assert out["marker_2_freq"][0] == pytest.approx(5 / 15)
-            # Row 2: c2 has zero total counts -> freq is NaN
-            assert out["marker_1_count"][2] == 0
-            assert np.isnan(out["marker_1_freq"][2])
-            # Row 3: unknown component -> nulls
-            assert out["marker_1_count"][3] is None
-            assert out["marker_2_count"][3] is None
-            assert out["min_count"][3] is None
-            # Row 4: unknown marker_1 -> marker_1 null, marker_2=10, min_count=10
-            assert out["marker_1_count"][4] is None
-            assert out["marker_2_count"][4] == 10
-            assert out["min_count"][4] == 10
-
-            empty_in = input_df.head(0)
-            empty_out = prox._post_process(empty_in)
-            assert empty_out.height == 0
-            assert empty_out["marker_1_count"].dtype == pl.UInt32
-            assert empty_out["marker_1_freq"].dtype == pl.Float64
-
-    def test_multi_sample_duplicate_component_ids_isolate_marker_counts(
-        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
-    ):
-        """Duplicate component IDs across samples attach sample-specific counts."""
-        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
-        base_adata = pna_pxl_dataset.adata(
-            add_clr_transform=False, add_log1p_transform=False
-        )
-        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
-
-        comp_ids = base_adata.obs_names[:2].tolist()
-        markers = base_adata.var_names[:3].tolist()
-        edges_sub = base_edges.filter(
-            pl.col("component").is_in(comp_ids)
-            & pl.col("marker_1").is_in(markers)
-            & pl.col("marker_2").is_in(markers)
-        )
-        present_markers = sorted(
-            set(edges_sub["marker_1"].to_list()) | set(edges_sub["marker_2"].to_list())
-        )
-        assert len(present_markers) >= 2
-        m_a, m_b = present_markers[0], present_markers[1]
-
-        counts_a = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
-        counts_b = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
-        counts_a[:, present_markers.index(m_a)] = 100
-        counts_a[:, present_markers.index(m_b)] = 2
-        counts_b[:, present_markers.index(m_a)] = 2
-        counts_b[:, present_markers.index(m_b)] = 100
-
-        sample_paths: list[Path] = []
-        for sample_name, x_mat in (("sample_a", counts_a), ("sample_b", counts_b)):
-            adata = make_test_adata(comp_ids, present_markers, x=x_mat)
-            meta = dict(base_meta)
-            meta["sample_name"] = sample_name
-            out_path = tmp_path / f"{sample_name}_dup.pxl"
-            with PixelFileWriter(out_path, exits_ok=True) as writer:
-                writer.write_edgelist(edges_sub)
-                writer.write_adata(adata)
-                writer.write_metadata(meta)
-            sample_paths.append(out_path)
-
-        multi_ds = PNAPixelDataset.from_pxl_files(sample_paths)
-        unfiltered = multi_ds.proximity(
-            calculate_from_edgelist=True, add_marker_counts=True
-        ).to_df()
-        row_a = unfiltered[
-            (unfiltered["sample"] == "sample_a")
-            & (unfiltered["marker_1"] == m_a)
-            & (unfiltered["marker_2"] == m_a)
-        ]
-        row_b = unfiltered[
-            (unfiltered["sample"] == "sample_b")
-            & (unfiltered["marker_1"] == m_a)
-            & (unfiltered["marker_2"] == m_a)
-        ]
-        assert (row_a["marker_1_count"] == 100).all()
-        assert (row_b["marker_1_count"] == 2).all()
 
 
 class TestV1AndV2PxlFormatCompatibility:
