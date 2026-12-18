@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.34.0](https://github.com/PixelgenTechnologies/pixelator/compare/v0.33.0...v0.34.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* upgrade DuckDB to 2.x and adopt v2.0.0+ .pxl storage format ([#594](https://github.com/PixelgenTechnologies/pixelator/issues/594))
+* Add Levenshtein as option for graph-collapse distance metric. ([#587](https://github.com/PixelgenTechnologies/pixelator/issues/587))
+
+### Features
+
+* Add Levenshtein as option for graph-collapse distance metric. ([#587](https://github.com/PixelgenTechnologies/pixelator/issues/587)) ([7bef18a](https://github.com/PixelgenTechnologies/pixelator/commit/7bef18a67a61f4890dc4b62550348cd05080011f))
+* **annotate:** port two-stage F-weighted NNLS and doublet scoring from pixelatorR ([#595](https://github.com/PixelgenTechnologies/pixelator/issues/595)) ([1ee7f41](https://github.com/PixelgenTechnologies/pixelator/commit/1ee7f41f866f2e31c9b947b2e3a5f88c88e2065d))
+* **sample-calling:** add --memory option to bound output pxl writer memory ([d42e515](https://github.com/PixelgenTechnologies/pixelator/commit/d42e5156fe996e477e20a35b2fe49969ec8c5d7a))
+* upgrade DuckDB to 2.x and adopt v2.0.0+ .pxl storage format ([#594](https://github.com/PixelgenTechnologies/pixelator/issues/594)) ([2edb3b8](https://github.com/PixelgenTechnologies/pixelator/commit/2edb3b800723fde8ee59cad571801b3597ca3154))
+
+
+### Bug Fixes
+
+* **deps:** bump semver and filelock to resolve Dependabot alerts ([#593](https://github.com/PixelgenTechnologies/pixelator/issues/593)) ([6364f67](https://github.com/PixelgenTechnologies/pixelator/commit/6364f67356031d14f90830a6000f2f965fd33f72))
+* **pna:** apply DuckDB memory limits accurately in MiB ([#592](https://github.com/PixelgenTechnologies/pixelator/issues/592)) ([0a37ac8](https://github.com/PixelgenTechnologies/pixelator/commit/0a37ac8635d66129145d3513f4fb499b12e8d2a0))
+* **pna:** shut down loky workers after parallel component execution ([d42e515](https://github.com/PixelgenTechnologies/pixelator/commit/d42e5156fe996e477e20a35b2fe49969ec8c5d7a))
+* **pna:** write null pxl files for samples without cells in sample calling ([#589](https://github.com/PixelgenTechnologies/pixelator/issues/589)) ([73baa98](https://github.com/PixelgenTechnologies/pixelator/commit/73baa98e3372b5b88520b25be66f7c0be2a75612))
+
+
+### Performance Improvements
+
+* **pna:** vectorize calculate_differential_proximity ([#596](https://github.com/PixelgenTechnologies/pixelator/issues/596)) ([11952fc](https://github.com/PixelgenTechnologies/pixelator/commit/11952fc9817d67f0684eb3e9fd03d9a212c7668f))
+
 ## [0.33.0](https://github.com/PixelgenTechnologies/pixelator/compare/v0.32.1...v0.33.0) (2026-12-03)
 
 
