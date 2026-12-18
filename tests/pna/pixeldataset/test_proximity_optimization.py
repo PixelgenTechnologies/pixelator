@@ -1,9 +1,11 @@
 """Unit and numerical-equivalence tests for proximity computation optimizations.
 
 Covers:
-1. Single-scan `directed_pairs` SQL, cancellation-free Hypergeometric moments,
+1. DuckDB pushdown of `min_marker_count` and `background_threshold_pct` before
+   the M x M self-join while keeping component edge totals exact.
+2. Single-scan `directed_pairs` SQL, cancellation-free Hypergeometric moments,
    and `scipy.special.erfc` p-values.
-2. Compatibility across `v1.0.0+` and `v2.0.0+` `.pxl` storage formats.
+3. Compatibility across `v1.0.0+` and `v2.0.0+` `.pxl` storage formats.
 
 Copyright © 2026 Pixelgen Technologies AB.
 """
@@ -26,8 +28,13 @@ from pixelator.pna.analysis.analytical_proximity_query_helper import (
     add_join_count_p,
     jcs_with_analytical_stats,
 )
+from pixelator.pna.analysis.proximity import (
+    filter_proximity_scores,
+    jcs_with_analytical_stats_from_edgelist,
+)
 from pixelator.pna.pixeldataset import PNAPixelDataset
 from pixelator.pna.pixeldataset.io import PixelFileWriter, QueryBuilder, copy_databases
+from tests.pna.pixeldataset.ann_data_test_helpers import make_test_adata
 
 _KEY_COLS = ["sample", "component", "marker_1", "marker_2"]
 _SCORE_COLS = [
@@ -199,6 +206,296 @@ class TestNumericalStabilityAndEdgeCases:
         assert "component = $components" in query.sql
         assert query.params["components"] == "c1"
 
+    def test_jcs_from_edgelist_all_markers_filtered_returns_empty_schema(self):
+        """`jcs_with_analytical_stats_from_edgelist` handles all-filtered markers."""
+        edgelist = pl.DataFrame(
+            {
+                "umi1": pl.Series([1, 2], dtype=pl.UInt64),
+                "umi2": pl.Series([3, 4], dtype=pl.UInt64),
+                "marker_1": ["A", "B"],
+                "marker_2": ["B", "A"],
+            }
+        )
+        out = jcs_with_analytical_stats_from_edgelist(edgelist, min_marker_count=100)
+        assert out.empty
+        assert list(out.columns) == [
+            "marker_1",
+            "marker_2",
+            "join_count",
+            "join_count_expected_mean",
+            "join_count_expected_sd",
+            "join_count_z",
+            "join_count_p",
+        ]
+
+
+class TestFilterPushdownParity:
+    """Verify DuckDB pushdown matches unfiltered + `filter_proximity_scores`."""
+
+    @pytest.mark.parametrize(
+        "min_marker_count,background_threshold_pct",
+        [
+            (10, None),
+            (None, 0.001),
+            (10, 0.001),
+            (0, None),
+            (None, 0.0),
+        ],
+    )
+    def test_pushdown_matches_unfiltered_plus_post_filter(
+        self,
+        pna_pxl_dataset: PNAPixelDataset,
+        min_marker_count: int | None,
+        background_threshold_pct: float | None,
+    ):
+        """Pushdown produces exact same rows, counts, and scores as post-filtering."""
+        unfiltered = pna_pxl_dataset.proximity(calculate_from_edgelist=True).to_df()
+        if min_marker_count is None and background_threshold_pct is None:
+            expected = unfiltered
+        else:
+            expected = filter_proximity_scores(
+                unfiltered,
+                background_threshold_pct=background_threshold_pct,
+                background_threshold_count=min_marker_count,
+            )
+
+        pushed_prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=min_marker_count,
+            background_threshold_pct=background_threshold_pct,
+        )
+        pushed = pushed_prox.to_df()
+
+        assert len(pushed_prox) == len(pushed)
+        assert len(pushed) == len(expected)
+        assert list(pushed.columns) == list(unfiltered.columns)
+
+        assert_frame_equal(
+            _sort_by_key(pushed),
+            _sort_by_key(expected),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_pushdown_preserves_exact_edge_counts_under_subset_and_panel_filters(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """Component subset, marker panel, and threshold pushdown keep E, e1, e2 exact."""
+        components = sorted(pna_pxl_dataset.components())[:2]
+        markers = ["CD3e", "CD45RA", "CD44", "B2M", "CD59"]
+
+        full = pna_pxl_dataset.proximity(calculate_from_edgelist=True).to_df()
+        subset_unfiltered = full[
+            full["component"].isin(components)
+            & full["marker_1"].isin(markers)
+            & full["marker_2"].isin(markers)
+            & (full["min_count"] >= 10)
+        ]
+
+        pushed_prox = pna_pxl_dataset.filter(
+            components=components, markers=markers
+        ).proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=10,
+        )
+        pushed = pushed_prox.to_df()
+
+        assert len(pushed_prox) == len(pushed)
+        assert len(pushed) == len(subset_unfiltered)
+        # Edge-level statistics are identical to full unfiltered calculation.
+        assert_frame_equal(
+            _sort_by_key(pushed)[_KEY_COLS + _SCORE_COLS],
+            _sort_by_key(subset_unfiltered)[_KEY_COLS + _SCORE_COLS],
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_pushdown_eliminating_all_or_some_components(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """Partial and total component elimination by thresholds work cleanly."""
+        adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        per_cell_max = np.asarray(adata.X).max(axis=1)
+        # Threshold between min and max of per-cell maxima drops >=1 cell while keeping >=1.
+        mid_thresh = int(np.sort(per_cell_max)[len(per_cell_max) // 2])
+        if per_cell_max.min() < mid_thresh <= per_cell_max.max():
+            unfiltered = pna_pxl_dataset.proximity(calculate_from_edgelist=True).to_df()
+            expected = filter_proximity_scores(
+                unfiltered, background_threshold_count=mid_thresh
+            )
+            partial_prox = pna_pxl_dataset.proximity(
+                calculate_from_edgelist=True, min_marker_count=mid_thresh
+            )
+            partial = partial_prox.to_df()
+            assert len(partial_prox) == len(partial)
+            assert partial["component"].nunique() < adata.n_obs
+            assert_frame_equal(
+                _sort_by_key(partial),
+                _sort_by_key(expected),
+                rtol=1e-12,
+                atol=1e-12,
+            )
+
+        # Threshold above global maximum eliminates everything.
+        extreme = int(per_cell_max.max()) + 10
+        empty_prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True, min_marker_count=extreme
+        )
+        assert len(empty_prox) == 0
+        assert empty_prox.is_empty()
+        empty_pl = empty_prox.to_polars()
+        assert empty_pl.height == 0
+        assert set(_KEY_COLS + _SCORE_COLS) <= set(empty_pl.columns)
+
+        empty_pct_prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=True, background_threshold_pct=1.0
+        )
+        assert len(empty_pct_prox) == 0
+        assert empty_pct_prox.to_polars().height == 0
+
+    def test_pushdown_on_precomputed_proximity_table(
+        self, pna_pxl_dataset: PNAPixelDataset
+    ):
+        """Thresholds also work consistently when `calculate_from_edgelist=False`."""
+        unfiltered = pna_pxl_dataset.proximity(calculate_from_edgelist=False).to_df()
+        expected = filter_proximity_scores(
+            unfiltered,
+            background_threshold_pct=0.001,
+            background_threshold_count=10,
+        )
+        pushed_prox = pna_pxl_dataset.proximity(
+            calculate_from_edgelist=False,
+            min_marker_count=10,
+            background_threshold_pct=0.001,
+        )
+        pushed = pushed_prox.to_df()
+        assert len(pushed_prox) == len(pushed)
+        assert_frame_equal(
+            _sort_by_key(pushed),
+            _sort_by_key(expected),
+            rtol=1e-12,
+            atol=1e-12,
+        )
+
+    def test_threshold_validation_errors(self, pna_pxl_dataset: PNAPixelDataset):
+        """Invalid threshold arguments raise clear ValueErrors."""
+        with pytest.raises(ValueError, match="min_marker_count"):
+            pna_pxl_dataset.proximity(min_marker_count=-1)
+        with pytest.raises(ValueError, match="min_marker_count"):
+            pna_pxl_dataset.proximity(min_marker_count=True)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="background_threshold_pct"):
+            pna_pxl_dataset.proximity(background_threshold_pct=-0.01)
+        with pytest.raises(ValueError, match="background_threshold_pct"):
+            pna_pxl_dataset.proximity(background_threshold_pct=1.5)
+        with pytest.raises(ValueError, match="background_threshold_pct"):
+            pna_pxl_dataset.proximity(background_threshold_pct=float("nan"))
+
+    def test_multi_sample_duplicate_component_ids_isolate_thresholds(
+        self, pna_pxl_dataset: PNAPixelDataset, tmp_path: Path
+    ):
+        """Duplicate component IDs across samples isolate threshold pushdown by sample."""
+        base_edges = pna_pxl_dataset.edgelist().to_polars().drop("sample")
+        base_adata = pna_pxl_dataset.adata(
+            add_clr_transform=False, add_log1p_transform=False
+        )
+        base_meta = next(iter(pna_pxl_dataset.metadata().values()))
+
+        comp_ids = base_adata.obs_names[:2].tolist()
+        markers = base_adata.var_names[:3].tolist()
+        edges_sub = base_edges.filter(
+            pl.col("component").is_in(comp_ids)
+            & pl.col("marker_1").is_in(markers)
+            & pl.col("marker_2").is_in(markers)
+        )
+        present_markers = sorted(
+            set(edges_sub["marker_1"].to_list()) | set(edges_sub["marker_2"].to_list())
+        )
+        assert len(present_markers) >= 2
+        m_a, m_b = present_markers[0], present_markers[1]
+
+        counts_a = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
+        counts_b = np.full((len(comp_ids), len(present_markers)), 50, dtype=np.uint32)
+        counts_a[:, present_markers.index(m_a)] = 100
+        counts_a[:, present_markers.index(m_b)] = 2
+        counts_b[:, present_markers.index(m_a)] = 2
+        counts_b[:, present_markers.index(m_b)] = 100
+
+        sample_paths: list[Path] = []
+        for sample_name, x_mat in (("sample_a", counts_a), ("sample_b", counts_b)):
+            adata = make_test_adata(comp_ids, present_markers, x=x_mat)
+            meta = dict(base_meta)
+            meta["sample_name"] = sample_name
+            out_path = tmp_path / f"{sample_name}_dup_push.pxl"
+            with PixelFileWriter(out_path, exits_ok=True) as writer:
+                writer.write_edgelist(edges_sub)
+                writer.write_adata(adata)
+                writer.write_metadata(meta)
+            single_ds = PNAPixelDataset.from_files(out_path)
+            precomputed = (
+                single_ds.proximity(
+                    calculate_from_edgelist=True,
+                    add_marker_counts=False,
+                    add_logratio=False,
+                )
+                .to_polars()
+                .drop("sample")
+            )
+            with PixelFileWriter(out_path, exits_ok=True) as writer:
+                writer.write_edgelist(edges_sub)
+                writer.write_adata(adata)
+                writer.write_proximity(precomputed)
+                writer.write_metadata(meta)
+            sample_paths.append(out_path)
+
+        multi_ds = PNAPixelDataset.from_pxl_files(sample_paths)
+        unfiltered = multi_ds.proximity(
+            calculate_from_edgelist=True, add_marker_counts=True
+        ).to_df()
+        expected_filtered = _sort_by_key(
+            filter_proximity_scores(
+                unfiltered,
+                background_threshold_count=20,
+                background_threshold_pct=0.1,
+            )
+        )
+        assert not expected_filtered.empty
+        sa_markers = set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_a", "marker_1"]
+        ) | set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_a", "marker_2"]
+        )
+        sb_markers = set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_b", "marker_1"]
+        ) | set(
+            expected_filtered.loc[expected_filtered["sample"] == "sample_b", "marker_2"]
+        )
+        assert m_a in sa_markers and m_b not in sa_markers
+        assert m_b in sb_markers and m_a not in sb_markers
+
+        count_cols = [
+            "marker_1_count",
+            "marker_1_freq",
+            "marker_2_count",
+            "marker_2_freq",
+            "min_count",
+        ]
+        for calc_from_edges in (True, False):
+            prox = multi_ds.proximity(
+                calculate_from_edgelist=calc_from_edges,
+                min_marker_count=20,
+                background_threshold_pct=0.1,
+            )
+            pushed = _sort_by_key(prox.to_df())
+            assert len(prox) == len(pushed)
+            assert_frame_equal(
+                pushed[_KEY_COLS + _SCORE_COLS + count_cols],
+                expected_filtered[_KEY_COLS + _SCORE_COLS + count_cols],
+                rtol=1e-12,
+                atol=1e-12,
+            )
+
 
 class TestV1AndV2PxlFormatCompatibility:
     """Verify full proximity compatibility on both v1.0.0+ and v2.0.0+ `.pxl` files."""
@@ -234,12 +531,20 @@ class TestV1AndV2PxlFormatCompatibility:
             assert row is not None
             assert row[0]["storage_version"].startswith("v2.")
 
-        ref_prox = v1_ds.proximity(calculate_from_edgelist=True)
+        ref_prox = v1_ds.proximity(
+            calculate_from_edgelist=True,
+            min_marker_count=10,
+            background_threshold_pct=0.001,
+        )
         ref_df = _sort_by_key(ref_prox.to_df())
 
         for path in (v2_copy, v2_no_prox):
             ds = PNAPixelDataset.from_files(path)
-            prox = ds.proximity(calculate_from_edgelist=True)
+            prox = ds.proximity(
+                calculate_from_edgelist=True,
+                min_marker_count=10,
+                background_threshold_pct=0.001,
+            )
             assert len(prox) == len(ref_df)
             assert_frame_equal(
                 _sort_by_key(prox.to_df()), ref_df, rtol=1e-12, atol=1e-12

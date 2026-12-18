@@ -9,11 +9,53 @@ import numpy as np
 import pandas as pd
 import polars as pl
 from anndata import AnnData
+from scipy import sparse
 
 from pixelator.pna.analysis.analytical_proximity_query_helper import add_join_count_p
 from pixelator.pna.pixeldataset.io import PixelDataViewer, QueryBuilder
 from pixelator.pna.pixeldataset.io.anndata_helper import AnnDataHelper
 from pixelator.pna.utils import normalize_input_to_list, normalize_input_to_set
+
+_PASSING_MARKERS_TABLE = "_pixelator_passing_markers"
+
+
+def _dense_count_matrix(adata: AnnData) -> np.ndarray:
+    """Return ``adata.X`` as a dense 2D NumPy array."""
+    x = adata.X
+    if sparse.issparse(x):
+        return x.toarray()
+    return np.asarray(x)
+
+
+def _validate_proximity_thresholds(
+    min_marker_count: int | None,
+    background_threshold_pct: float | None,
+) -> None:
+    """Validate optional marker count and frequency pushdown thresholds."""
+    if min_marker_count is not None:
+        if (
+            isinstance(min_marker_count, bool)
+            or not isinstance(min_marker_count, (int, np.integer))
+            or min_marker_count < 0
+        ):
+            raise ValueError(
+                "min_marker_count must be a non-negative integer, "
+                f"got {min_marker_count!r}."
+            )
+    if background_threshold_pct is not None:
+        if (
+            isinstance(background_threshold_pct, bool)
+            or not isinstance(
+                background_threshold_pct, (int, float, np.integer, np.floating)
+            )
+            or not np.isfinite(background_threshold_pct)
+            or background_threshold_pct < 0
+            or background_threshold_pct > 1
+        ):
+            raise ValueError(
+                "background_threshold_pct must be a number within [0, 1], "
+                f"got {background_threshold_pct!r}."
+            )
 
 
 class Proximity:
@@ -33,8 +75,11 @@ class Proximity:
         add_marker_counts: bool = True,
         add_log2_ratio: bool = True,
         calculate_from_edgelist: bool = False,
+        min_marker_count: int | None = None,
+        background_threshold_pct: float | None = None,
     ):
         """Create a new instance of Proximity."""
+        _validate_proximity_thresholds(min_marker_count, background_threshold_pct)
         self._view = view
         self._components = normalize_input_to_set(components)
         self._markers = normalize_input_to_set(markers)
@@ -46,7 +91,22 @@ class Proximity:
         self._add_marker_counts = add_marker_counts
         self._add_log2_ratio_col = add_log2_ratio
         self._calculate_from_edgelist = calculate_from_edgelist
+        self._min_marker_count = (
+            int(min_marker_count) if min_marker_count is not None else None
+        )
+        self._background_threshold_pct = (
+            float(background_threshold_pct)
+            if background_threshold_pct is not None
+            else None
+        )
         self._query_builder = QueryBuilder()
+
+    @property
+    def _has_marker_threshold(self) -> bool:
+        return (
+            self._min_marker_count is not None
+            or self._background_threshold_pct is not None
+        )
 
     @property
     def components(self) -> set[str]:
@@ -74,8 +134,84 @@ class Proximity:
             )
         )
 
+    def _passing_markers_from_adata(self, adata: AnnData) -> pl.DataFrame:
+        """Compute per-component passing markers from count/frequency thresholds."""
+        has_sample = "sample" in adata.obs.columns
+        empty_schema: dict[str, pl.DataType] = (
+            {"sample": pl.String(), "component": pl.String(), "marker": pl.String()}
+            if has_sample
+            else {"component": pl.String(), "marker": pl.String()}
+        )
+        if adata.n_obs == 0 or adata.n_vars == 0:
+            return pl.DataFrame(schema=empty_schema)
+
+        x = _dense_count_matrix(adata)
+        counts = np.asarray(x, dtype=np.uint32)
+        passing = np.ones(counts.shape, dtype=bool)
+
+        if self._min_marker_count is not None:
+            passing &= counts >= self._min_marker_count
+
+        if self._background_threshold_pct is not None:
+            node_counts = x.sum(axis=1, dtype=np.float64)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                freqs = counts.astype(np.float64) / node_counts[:, None]
+            passing &= freqs >= self._background_threshold_pct
+
+        comp_idx, marker_idx = np.nonzero(passing)
+        if len(comp_idx) == 0:
+            return pl.DataFrame(schema=empty_schema)
+
+        comp_names = adata.obs_names.to_numpy(dtype=object)
+        marker_names = adata.var_names.to_numpy(dtype=object)
+        columns: dict[str, pl.Series] = {}
+        if has_sample:
+            sample_names = adata.obs["sample"].astype(str).to_numpy(dtype=object)
+            columns["sample"] = pl.Series(
+                "sample", sample_names[comp_idx], dtype=pl.String
+            )
+        columns["component"] = pl.Series(
+            "component", comp_names[comp_idx], dtype=pl.String
+        )
+        columns["marker"] = pl.Series(
+            "marker", marker_names[marker_idx], dtype=pl.String
+        )
+        return pl.DataFrame(columns)
+
+    def _resolve_query_components(
+        self, adata: AnnData, passing_df: pl.DataFrame
+    ) -> list[str] | None:
+        """Narrow component filter when thresholds eliminate entire components."""
+        passing_components = passing_df["component"].unique().to_list()
+        if self._components is not None:
+            return [c for c in passing_components if c in self._components]
+        if len(passing_components) < adata.obs_names.nunique():
+            return passing_components
+        return None
+
     def __len__(self) -> int:
         """Get the number of proximity scores."""
+        if self._has_marker_threshold:
+            adata = self._adata_helper.read_adata(
+                add_clr_transform=False, add_log1p_transform=False
+            )
+            passing_df = self._passing_markers_from_adata(adata)
+            if passing_df.is_empty():
+                return 0
+            query_components = self._resolve_query_components(adata, passing_df)
+            query = self._query_builder.proximity_len_query(
+                query_components,
+                normalize_input_to_list(self._markers),
+                calculate_from_edgelist=self._calculate_from_edgelist,
+                passing_markers_table=_PASSING_MARKERS_TABLE,
+                passing_markers_has_sample="sample" in passing_df.columns,
+            )
+            with self._view.open() as session:
+                session.get_connection().register(
+                    _PASSING_MARKERS_TABLE, passing_df.to_arrow()
+                )
+                return int(session.execute_scalar(query))
+
         query = self._query_builder.proximity_len_query(
             normalize_input_to_list(self._components),
             normalize_input_to_list(self._markers),
@@ -156,14 +292,17 @@ class Proximity:
             log2_ratio=pl.Series("log2_ratio", log2_ratio, dtype=pl.Float64)
         )
 
-    def _post_process(self, df: pl.DataFrame) -> pl.DataFrame:
+    def _post_process(
+        self, df: pl.DataFrame, *, adata: AnnData | None = None
+    ) -> pl.DataFrame:
         if self._calculate_from_edgelist:
             df = add_join_count_p(df)
 
         if self._add_marker_counts:
-            adata = self._adata_helper.read_adata(
-                add_clr_transform=False, add_log1p_transform=False
-            )
+            if adata is None:
+                adata = self._adata_helper.read_adata(
+                    add_clr_transform=False, add_log1p_transform=False
+                )
             df = self._add_marker_counts_to_proximity_df(adata, df)
 
         if self._add_log2_ratio_col:
@@ -182,27 +321,55 @@ class Proximity:
 
     def to_polars(self) -> pl.DataFrame:
         """Get the proximity data as a polars DataFrame."""
+        adata: AnnData | None = None
+        passing_df: pl.DataFrame | None = None
+
+        if self._has_marker_threshold:
+            adata = self._adata_helper.read_adata(
+                add_clr_transform=False, add_log1p_transform=False
+            )
+            passing_df = self._passing_markers_from_adata(adata)
+            if passing_df.is_empty():
+                query_components: list[str] | None = []
+            else:
+                query_components = self._resolve_query_components(adata, passing_df)
+        else:
+            query_components = normalize_input_to_list(self._components)
+
         query = self._query_builder.proximity_query(
-            normalize_input_to_list(self._components),
+            query_components,
             normalize_input_to_list(self._markers),
             calculate_from_edgelist=self._calculate_from_edgelist,
+            passing_markers_table=(
+                _PASSING_MARKERS_TABLE if passing_df is not None else None
+            ),
+            passing_markers_has_sample=(
+                passing_df is not None and "sample" in passing_df.columns
+            ),
             add_log2_ratio=(self._add_log2_ratio_col and self._calculate_from_edgelist),
         )
         with self._view.open() as session:
+            if passing_df is not None:
+                session.get_connection().register(
+                    _PASSING_MARKERS_TABLE, passing_df.to_arrow()
+                )
             df = session.execute_lazy(query).collect()
-        return self._post_process(df)
+        return self._post_process(df, adata=adata)
 
     def __str__(self) -> str:
         """Get a string representation of the Proximity."""
         n_proximity = len(self)
-        return ", ".join(
-            [
-                f"Proximity({n_proximity:,} elements",
-                f"add_marker_counts={self._add_marker_counts}",
-                f"add_logratio={self._add_log2_ratio_col}",
-                f"calculate_from_edgelist={self._calculate_from_edgelist})",
-            ]
-        )
+        parts = [
+            f"Proximity({n_proximity:,} elements",
+            f"add_marker_counts={self._add_marker_counts}",
+            f"add_logratio={self._add_log2_ratio_col}",
+            f"calculate_from_edgelist={self._calculate_from_edgelist}",
+        ]
+        if self._min_marker_count is not None:
+            parts.append(f"min_marker_count={self._min_marker_count}")
+        if self._background_threshold_pct is not None:
+            parts.append(f"background_threshold_pct={self._background_threshold_pct}")
+        return ", ".join(parts) + ")"
 
     def __repr__(self):
         """Get a string representation of the Proximity."""

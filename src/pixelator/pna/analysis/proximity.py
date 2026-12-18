@@ -90,6 +90,18 @@ def jcs_with_analytical_stats_from_edgelist(
         `join_count_expected_sd`, `join_count_z` and `join_count_p`.
     """
     passing_markers = _get_markers_above_min_count(edgelist, min_marker_count)
+    if not passing_markers:
+        return pd.DataFrame(
+            {
+                "marker_1": pd.Series(dtype="object"),
+                "marker_2": pd.Series(dtype="object"),
+                "join_count": pd.Series(dtype=np.uint32),
+                "join_count_expected_mean": pd.Series(dtype=np.float64),
+                "join_count_expected_sd": pd.Series(dtype=np.float64),
+                "join_count_z": pd.Series(dtype=np.float64),
+                "join_count_p": pd.Series(dtype=np.float64),
+            }
+        )
 
     # The query works on sample and component level, these are constant here.
     edgelist = edgelist.select(
@@ -100,17 +112,16 @@ def jcs_with_analytical_stats_from_edgelist(
         sample=pl.lit("sample"),
         component=pl.lit("component"),
     )
-    sql, params = jcs_with_analytical_stats(min_std=min_std)
+    sql, params = jcs_with_analytical_stats(
+        markers=list(passing_markers) if min_marker_count > 0 else None,
+        min_std=min_std,
+    )
     with connect_duckdb() as connection:
         connection.register("edgelist", edgelist.to_arrow())
         results = connection.sql(sql, params=params).pl()
 
     results = (
         add_join_count_p(results)
-        .filter(
-            pl.col("marker_1").is_in(passing_markers)
-            & pl.col("marker_2").is_in(passing_markers)
-        )
         .select(
             "marker_1",
             "marker_2",
