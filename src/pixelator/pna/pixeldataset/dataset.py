@@ -346,6 +346,11 @@ class PNAPixelDataset:
 
                 df = pxl_dataset.filter(components=component_id).layouts().to_df()
 
+                # Layout quality control:
+                qc = pxl_dataset.layouts(algorithm="wpmds_3d").summarize_qc()
+                passing = pxl_dataset.layouts(algorithm="wpmds_3d").filter_by_qc()
+                pxl_dataset = pxl_dataset.filter(components=passing.components)
+
         Args:
             algorithm: Layout algorithm to use. Defaults to
                 ``DEFAULT_LAYOUT_ALGORITHM`` (``coarsened_pmds_3d``).
