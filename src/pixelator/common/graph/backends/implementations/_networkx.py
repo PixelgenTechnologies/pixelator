@@ -6,7 +6,9 @@ Copyright © 2023 Pixelgen Technologies AB.
 from __future__ import annotations
 
 import logging
+import tempfile
 import warnings
+from pathlib import Path
 from timeit import default_timer as timer
 from typing import (
     TYPE_CHECKING,
@@ -28,8 +30,8 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import scipy as sp
-from graspologic_native import leiden
 from networkx.algorithms import bipartite as nx_bipartite
+from pixelator_core import run_leiden
 from scipy.sparse import csr_matrix
 
 from pixelator.common.graph.backends.protocol import (
@@ -964,27 +966,41 @@ def coarsened_pmds_layout(
     res = resolution * n_edges / 1000
 
     # Run Leiden community detection
-    edges_with_weights = [
-        (str(u), str(v), float(d.get("weight", 1.0))) for u, v, d in g.edges(data=True)
-    ]
-
-    _, community_dict = leiden(
-        edges_with_weights,
-        resolution=res,
-        seed=seed if seed is not None else 42,
-        use_modularity=True,
-        iterations=1,
-        randomness=0.001,
-        trials=1,
-        starting_communities=None,
-    )
-
     nodes = list(g.nodes)
+    node_to_idx = {node: idx for idx, node in enumerate(nodes)}
+    u_indices: list[int] = []
+    v_indices: list[int] = []
+    for u, v in g.edges():
+        u_indices.append(node_to_idx[u])
+        v_indices.append(node_to_idx[v])
 
-    # Cast node to str here so it matches the keys in community_dict
-    membership = np.array([community_dict[str(node)] for node in nodes])
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        edges_path = tmp_path / "edges.parquet"
+        partitions_path = tmp_path / "partitions.parquet"
+        pl.DataFrame(
+            {
+                "umi1": pl.Series(u_indices, dtype=pl.UInt64),
+                "umi2": pl.Series(v_indices, dtype=pl.UInt64),
+            }
+        ).write_parquet(edges_path)
+        run_leiden(
+            parquet_file=str(edges_path),
+            resolution=res,
+            max_iteration=None,
+            partition=None,
+            output=str(partitions_path),
+            randomness=0.001,
+            seed=seed if seed is not None else 42,
+        )
+        partitions = pl.read_parquet(partitions_path)
 
-    unique_communities = np.unique(membership)
+    membership = np.empty(n_nodes, dtype=np.int64)
+    membership[partitions["umi"].to_numpy()] = partitions["partition_id"].to_numpy()
+
+    unique_communities, node_to_community_idx = np.unique(
+        membership, return_inverse=True
+    )
     n_communities = len(unique_communities)
 
     if n_communities <= dim:
@@ -992,13 +1008,6 @@ def coarsened_pmds_layout(
         # Reusing the coarse-level pivot count can fall below pmds_layout's
         # 0.2 * n lower bound even when the caller passed a valid pivots.
         return _pmds_layout_normalized(g, dim=dim, pivots=n_nodes, seed=seed)
-
-    community_to_idx = {comm: i for i, comm in enumerate(unique_communities)}
-
-    # Cast node to str here as well
-    node_to_community_idx = np.array(
-        [community_to_idx[community_dict[str(n)]] for n in nodes]
-    )
 
     A_orig = nx.to_scipy_sparse_array(g, nodelist=nodes, weight=None, format="csr")
 
