@@ -6,9 +6,13 @@ Copyright © 2025 Pixelgen Technologies AB.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Mapping, Sized
+from typing import Mapping
 
-from pixelator.common.duckdb_utils import qualified_name, quote_identifier
+from pixelator.common.duckdb_utils import (
+    qualified_name,
+    quote_identifier,
+    where_in_or_eq,
+)
 from pixelator.pna.analysis.analytical_proximity_query_helper import (
     jcs_with_analytical_stats,
 )
@@ -49,42 +53,6 @@ class Query:
 class QueryBuilder:
     """Build `Query` objects for pixeldataset read operations."""
 
-    @staticmethod
-    def _optimized_where_condition(
-        column_name: str, param_name: str, values: Sized | None
-    ) -> str:
-        if not values:
-            return "TRUE"
-        if len(values) == 1:
-            return f"{column_name} = ${param_name}"
-        return f"{column_name} IN ${param_name}"
-
-    @staticmethod
-    def _normalize_list_param(
-        param_name: str, values: list[str] | None
-    ) -> dict[str, object]:
-        if values is None:
-            return {}
-        return {param_name: values if len(values) > 1 else values[0]}
-
-    @staticmethod
-    def _optimized_component_where_condition(components: Sized | None) -> str:
-        if not components:
-            return "TRUE"
-        if len(components) == 1:
-            return "component = $components"
-        return "component IN $components"
-
-    @staticmethod
-    def _normalize_components_param(
-        components: list[str] | None,
-    ) -> dict[str, object]:
-        if components is None:
-            return {}
-        return {
-            "components": components if len(components) > 1 else components[0],
-        }
-
     def adata_X_query(
         self,
         db_name: str,
@@ -102,11 +70,13 @@ class QueryBuilder:
             column_renames: ``stored column -> new column``. Every stored column
                 must exist in the table.
         """
+        params: dict[str, object] = {}
+        where = where_in_or_eq("index", "components", components, params)
         return Query(
             sql=f"""SELECT *{_rename_columns(column_renames)} FROM {db_name}.__adata__X
-                    WHERE {self._optimized_where_condition("index", "components", components)}
+                    WHERE {where}
                 """,
-            params=self._normalize_list_param("components", components),
+            params=params,
         )
 
     def adata_obs_query(
@@ -119,11 +89,13 @@ class QueryBuilder:
 
         ``column_renames`` is ``stored column -> new column``, see :meth:`adata_X_query`.
         """
+        params: dict[str, object] = {}
+        where = where_in_or_eq("index", "components", components, params)
         return Query(
             sql=f"""SELECT *{_rename_columns(column_renames)} FROM {db_name}.__adata__obs
-                    WHERE {self._optimized_where_condition("index", "components", components)}
+                    WHERE {where}
                 """,
-            params=self._normalize_list_param("components", components),
+            params=params,
         )
 
     def adata_var_query(
@@ -137,7 +109,8 @@ class QueryBuilder:
         With ``marker_renames`` (``stored marker id -> new marker id``) the marker
         ids are renamed before ``markers`` is applied, so ``markers`` are new ids.
         """
-        where = self._optimized_where_condition("index", "markers", markers)
+        params: dict[str, object] = {}
+        where = where_in_or_eq("index", "markers", markers, params)
         if marker_renames:
             var_table = (
                 f"(SELECT * REPLACE ({marker_rename_expression('index', marker_renames)})"
@@ -149,7 +122,7 @@ class QueryBuilder:
             sql=f"""SELECT * FROM {var_table}
                     WHERE {where}
                 """,
-            params=self._normalize_list_param("markers", markers),
+            params=params,
         )
 
     def table_columns_query(self, *table: str) -> Query:
@@ -201,72 +174,82 @@ class QueryBuilder:
         ``column_renames`` is ``stored column -> new column``, see :meth:`adata_X_query`.
         """
         qualified = qualified_name(db_name, schema, table_name)
+        params: dict[str, object] = {}
+        where = where_in_or_eq("index", "components", components, params)
         return Query(
             sql=f"""SELECT *{_rename_columns(column_renames)} FROM {qualified}
-                    WHERE {self._optimized_where_condition("index", "components", components)}
+                    WHERE {where}
                 """,
-            params=self._normalize_list_param("components", components),
+            params=params,
         )
 
     def edgelist_query(self, components: list[str] | None) -> Query:
         """Build an edgelist data query."""
+        params: dict[str, object] = {}
+        where = where_in_or_eq("component", "components", components, params)
         return Query(
             sql=f"""SELECT * FROM edgelist
-                    WHERE {self._optimized_component_where_condition(components)}
+                    WHERE {where}
                 """,
-            params=self._normalize_components_param(components),
+            params=params,
         )
 
     def edgelist_len_query(self, components: list[str] | None) -> Query:
         """Build an edgelist count query."""
+        params: dict[str, object] = {}
+        where = where_in_or_eq("component", "components", components, params)
         return Query(
             sql=f"""SELECT COUNT(*) FROM edgelist
-                    WHERE {self._optimized_component_where_condition(components)}
+                    WHERE {where}
             """,
-            params=self._normalize_components_param(components),
+            params=params,
         )
 
     def layouts_query(
         self, components: list[str] | None, add_marker_counts: bool
     ) -> Query:
         """Build a layouts query, optionally including marker-count join data."""
+        params: dict[str, object] = {}
+        comp_where = where_in_or_eq("component", "components", components, params)
         if add_marker_counts:
             return Query(
                 sql=f"""
                 WITH filtered_edgelist AS (
                     SELECT umi1 as umi, marker_1 as marker
                     FROM edgelist
-                    WHERE {self._optimized_component_where_condition(components)}
+                    WHERE {comp_where}
 
                     UNION
 
                     SELECT umi2 as umi, marker_2 as marker
                     FROM edgelist
-                    WHERE {self._optimized_component_where_condition(components)}
+                    WHERE {comp_where}
                 )
                 SELECT *
                 FROM layouts
                 LEFT JOIN filtered_edgelist as umi_and_markers
                 ON layouts.index = umi_and_markers.umi
-                WHERE {self._optimized_component_where_condition(components)}
+                WHERE {comp_where}
             """,
-                params=self._normalize_components_param(components),
+                params=params,
             )
         return Query(
             sql=f"""SELECT * FROM layouts
-                        WHERE {self._optimized_component_where_condition(components)}
+                        WHERE {comp_where}
                     """,
-            params=self._normalize_components_param(components),
+            params=params,
         )
 
     def layouts_len_query(self, components: list[str] | None) -> Query:
         """Build a layouts count query."""
+        params: dict[str, object] = {}
+        where = where_in_or_eq("component", "components", components, params)
         return Query(
             sql=f"""SELECT COUNT(*)
                     FROM layouts
-                    WHERE {self._optimized_component_where_condition(components)}
+                    WHERE {where}
                 """,
-            params=self._normalize_components_param(components),
+            params=params,
         )
 
     def proximity_query(
@@ -285,20 +268,15 @@ class QueryBuilder:
                 add_log2_ratio=add_log2_ratio,
             )
         else:
-            if components is not None and len(components) == 0:
-                comp_where = "FALSE"
-                params = {}
-            else:
-                comp_where = self._optimized_component_where_condition(components)
-                params = self._normalize_components_param(components)
-
-            if markers is None:
-                marker_where = "TRUE"
-            elif not markers:
-                marker_where = "FALSE"
-            else:
-                marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
-                params["markers"] = markers
+            params = {}
+            comp_where = where_in_or_eq("component", "components", components, params)
+            m1_where = where_in_or_eq("marker_1", "markers", markers, params)
+            m2_where = where_in_or_eq("marker_2", "markers", markers, params)
+            marker_where = (
+                m1_where
+                if m1_where in ("TRUE", "FALSE")
+                else f"({m1_where} AND {m2_where})"
+            )
 
             sql = f"""SELECT * FROM proximity
                         WHERE  {comp_where} AND
@@ -316,20 +294,15 @@ class QueryBuilder:
         if calculate_from_edgelist:
             return self._calculate_proximity_length_from_edgelist(components, markers)
 
-        if components is not None and len(components) == 0:
-            comp_where = "FALSE"
-            params: dict[str, object] = {}
-        else:
-            comp_where = self._optimized_component_where_condition(components)
-            params = self._normalize_components_param(components)
-
-        if markers is None:
-            marker_where = "TRUE"
-        elif not markers:
-            marker_where = "FALSE"
-        else:
-            marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
-            params["markers"] = markers
+        params: dict[str, object] = {}
+        comp_where = where_in_or_eq("component", "components", components, params)
+        m1_where = where_in_or_eq("marker_1", "markers", markers, params)
+        m2_where = where_in_or_eq("marker_2", "markers", markers, params)
+        marker_where = (
+            m1_where
+            if m1_where in ("TRUE", "FALSE")
+            else f"({m1_where} AND {m2_where})"
+        )
 
         return Query(
             sql=f"""SELECT COUNT(*) FROM proximity
@@ -342,20 +315,9 @@ class QueryBuilder:
     def _calculate_proximity_length_from_edgelist(
         self, components: list[str] | None, markers: list[str] | None
     ) -> Query:
-        if components is not None and len(components) == 0:
-            comp_where = "FALSE"
-            params: dict[str, object] = {}
-        else:
-            comp_where = self._optimized_component_where_condition(components)
-            params = self._normalize_components_param(components)
-
-        if markers is None:
-            marker_where = "TRUE"
-        elif not markers:
-            marker_where = "FALSE"
-        else:
-            marker_where = "(m.marker IN $markers)"
-            params["markers"] = markers
+        params: dict[str, object] = {}
+        comp_where = where_in_or_eq("component", "components", components, params)
+        marker_where = where_in_or_eq("m.marker", "markers", markers, params)
 
         query = f"""
         SELECT COALESCE(CAST(SUM(marker_count * (marker_count + 1) / 2) AS BIGINT), 0) AS count

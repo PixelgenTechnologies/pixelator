@@ -44,6 +44,29 @@ def qualified_name(*parts: str) -> str:
     return ".".join(quote_identifier(part) for part in parts)
 
 
+def where_in_or_eq(
+    column: str,
+    param_name: str,
+    values: list[str] | None,
+    params: dict[str, object],
+) -> str:
+    """Build a DuckDB filter predicate and bind its parameter when needed.
+
+    Returns ``"TRUE"`` when ``values`` is ``None`` (no filter), ``"FALSE"`` when
+    ``values`` is empty (match nothing), ``f"{column} = ${param_name}"`` for a
+    single value, and ``f"{column} IN ${param_name}"`` for multiple values.
+    """
+    if values is None:
+        return "TRUE"
+    if not values:
+        return "FALSE"
+    if len(values) == 1:
+        params[param_name] = values[0]
+        return f"{column} = ${param_name}"
+    params[param_name] = values
+    return f"{column} IN ${param_name}"
+
+
 def duckdb_escape_literal(value: str | Path) -> str:
     """Escape ``value`` for interpolation inside a single-quoted DuckDB string literal.
 

@@ -10,34 +10,15 @@ correspondingly higher expected join count.
 Copyright © 2026 Pixelgen Technologies AB
 """
 
-from __future__ import annotations
-
 import numpy as np
 import polars as pl
 from scipy.special import erfc
 
+from pixelator.common.duckdb_utils import where_in_or_eq
 from pixelator.pna.utils.utils import normalize_input_to_list
 
 DEFAULT_MIN_STD = 1.0
 _INV_SQRT2 = 1.0 / np.sqrt(2.0)
-
-
-def _where_in_or_eq(
-    column: str,
-    param_name: str,
-    values: list[str] | None,
-    params: dict[str, object],
-) -> str:
-    """Build a DuckDB filter predicate and bind its parameter when needed."""
-    if values is None:
-        return "TRUE"
-    if not values:
-        return "FALSE"
-    if len(values) == 1:
-        params[param_name] = values[0]
-        return f"{column} = ${param_name}"
-    params[param_name] = values
-    return f"{column} IN ${param_name}"
 
 
 def _ordered_pair_moments(side_1: str, side_2: str) -> tuple[str, str]:
@@ -97,18 +78,17 @@ def jcs_with_analytical_stats(
     normalized_components = normalize_input_to_list(components)
     params: dict[str, object] = {"min_std": float(min_std)}
 
-    component_where = _where_in_or_eq(
+    component_where = where_in_or_eq(
         "component", "components", normalized_components, params
     )
-    marker_where = _where_in_or_eq("ms.marker", "markers", normalized_markers, params)
-    if normalized_markers is None:
-        observed_marker_where = "TRUE"
-    elif not normalized_markers:
-        observed_marker_where = "FALSE"
-    elif len(normalized_markers) == 1:
-        observed_marker_where = "dp.marker_1 = $markers AND dp.marker_2 = $markers"
-    else:
-        observed_marker_where = "dp.marker_1 IN $markers AND dp.marker_2 IN $markers"
+    marker_where = where_in_or_eq("ms.marker", "markers", normalized_markers, params)
+    obs_m1_where = where_in_or_eq("dp.marker_1", "markers", normalized_markers, params)
+    obs_m2_where = where_in_or_eq("dp.marker_2", "markers", normalized_markers, params)
+    observed_marker_where = (
+        obs_m1_where
+        if obs_m1_where in ("TRUE", "FALSE")
+        else f"{obs_m1_where} AND {obs_m2_where}"
+    )
 
     cte_directed_pairs = f"""
         directed_pairs AS (
