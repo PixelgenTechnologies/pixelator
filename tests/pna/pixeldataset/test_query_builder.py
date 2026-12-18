@@ -29,3 +29,15 @@ def test_proximity_query_without_markers_uses_true_guard():
     query = QueryBuilder().proximity_query(["c1"], None)
     assert "(marker_1 IN $markers AND marker_2 IN $markers)" not in query.sql
     assert query.params == {"components": "c1"}
+
+
+def test_proximity_threshold_queries_use_equality_for_single_marker():
+    """Single-marker threshold queries must use = $markers to match the scalar binding."""
+    qb = QueryBuilder()
+    for query in (
+        qb.proximity_query(["c1"], ["M1"], passing_markers_table="_passing"),
+        qb.proximity_len_query(["c1"], ["M1"], passing_markers_table="_passing"),
+    ):
+        assert "(p.marker_1 = $markers AND p.marker_2 = $markers)" in query.sql
+        assert "IN $markers" not in query.sql
+        assert query.params == {"components": "c1", "markers": "M1"}

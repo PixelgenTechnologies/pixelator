@@ -14,7 +14,7 @@ import numpy as np
 import polars as pl
 from scipy.special import erfc
 
-from pixelator.common.duckdb_utils import where_in_or_eq
+from pixelator.common.duckdb_utils import quote_identifier, where_in_or_eq
 from pixelator.pna.utils.utils import normalize_input_to_list
 
 DEFAULT_MIN_STD = 1.0
@@ -51,6 +51,8 @@ def jcs_with_analytical_stats(
     components: str | list[str] | set[str] | None = None,
     markers: str | list[str] | set[str] | None = None,
     min_std: float = DEFAULT_MIN_STD,
+    passing_markers_table: str | None = None,
+    passing_markers_has_sample: bool = False,
     add_log2_ratio: bool = False,
 ) -> tuple[str, dict[str, object]]:
     """Construct a SQL query for calculating proximity join counts with analytical statistics.
@@ -62,13 +64,18 @@ def jcs_with_analytical_stats(
     `add_join_count_p` to add the p-values to the result.
 
     Total edge counts (`E`) and per-marker side counts (`e1`, `e2`) are always
-    computed over the full component edgelist before any marker filter is applied
-    prior to the `M x M` pair self-join.
+    computed over the full component edgelist before any marker or
+    `passing_markers_table` filter is applied prior to the `M x M` pair self-join.
 
     Args:
         components: A list of components to include in the analysis.
         markers: A list of marker names to include in the analysis.
         min_std: Minimum standard deviation used when calculating the z-scores.
+        passing_markers_table: Optional name of a DuckDB table/view with
+            `(component, marker)` (or `(sample, component, marker)`) columns
+            used to filter markers via `SEMI JOIN` before the `M x M` self-join.
+        passing_markers_has_sample: If True, also match `sample` in the
+            `passing_markers_table` `SEMI JOIN` predicates.
         add_log2_ratio: If True, also compute `log2_ratio` in SQL.
 
     Returns:
@@ -89,6 +96,33 @@ def jcs_with_analytical_stats(
         if obs_m1_where in ("TRUE", "FALSE")
         else f"{obs_m1_where} AND {obs_m2_where}"
     )
+
+    if passing_markers_table is not None:
+        quoted_passing = quote_identifier(passing_markers_table)
+        ms_sample_cond = (
+            "ms.sample = pm.sample AND " if passing_markers_has_sample else ""
+        )
+        dp_sample_cond_1 = (
+            "dp.sample = pm1.sample AND " if passing_markers_has_sample else ""
+        )
+        dp_sample_cond_2 = (
+            "dp.sample = pm2.sample AND " if passing_markers_has_sample else ""
+        )
+        passing_marker_semi_join = (
+            f"SEMI JOIN {quoted_passing} pm "
+            f"ON {ms_sample_cond}ms.component = pm.component AND ms.marker = pm.marker"
+        )
+        observed_passing_semi_joins = (
+            f"SEMI JOIN {quoted_passing} pm1 "
+            f"ON {dp_sample_cond_1}dp.component = pm1.component "
+            "AND dp.marker_1 = pm1.marker\n"
+            f"            SEMI JOIN {quoted_passing} pm2 "
+            f"ON {dp_sample_cond_2}dp.component = pm2.component "
+            "AND dp.marker_2 = pm2.marker"
+        )
+    else:
+        passing_marker_semi_join = ""
+        observed_passing_semi_joins = ""
 
     cte_directed_pairs = f"""
         directed_pairs AS (
@@ -145,6 +179,7 @@ def jcs_with_analytical_stats(
         filtered_marker_stats AS (
             SELECT ms.*
             FROM marker_stats ms
+            {passing_marker_semi_join}
             WHERE {marker_where}
         )"""
 
@@ -190,6 +225,7 @@ def jcs_with_analytical_stats(
                 GREATEST(dp.marker_1, dp.marker_2) AS marker_2,
                 SUM(dp.cnt) AS join_count
             FROM directed_pairs dp
+            {observed_passing_semi_joins}
             WHERE {observed_marker_where}
             GROUP BY
                 dp.sample,
