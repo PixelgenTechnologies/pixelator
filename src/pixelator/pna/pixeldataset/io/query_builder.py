@@ -273,9 +273,12 @@ class QueryBuilder:
             )
         else:
             params = {}
-            comp_where = where_in_or_eq("component", "components", components, params)
-            m1_where = where_in_or_eq("marker_1", "markers", markers, params)
-            m2_where = where_in_or_eq("marker_2", "markers", markers, params)
+            prefix = "p." if passing_markers_table is not None else ""
+            comp_where = where_in_or_eq(
+                f"{prefix}component", "components", components, params
+            )
+            m1_where = where_in_or_eq(f"{prefix}marker_1", "markers", markers, params)
+            m2_where = where_in_or_eq(f"{prefix}marker_2", "markers", markers, params)
             marker_where = (
                 m1_where
                 if m1_where in ("TRUE", "FALSE")
@@ -290,22 +293,12 @@ class QueryBuilder:
                 sample_cond_2 = (
                     "p.sample = pm2.sample AND " if passing_markers_has_sample else ""
                 )
-                qualified_comp_where = (
-                    f"p.{comp_where}"
-                    if comp_where not in {"TRUE", "FALSE"}
-                    else comp_where
-                )
-                qualified_marker_where = (
-                    "(p.marker_1 IN $markers AND p.marker_2 IN $markers)"
-                    if markers
-                    else marker_where
-                )
                 sql = f"""SELECT p.* FROM proximity p
                         SEMI JOIN {quoted_passing} pm1
                             ON {sample_cond_1}p.component = pm1.component AND p.marker_1 = pm1.marker
                         SEMI JOIN {quoted_passing} pm2
                             ON {sample_cond_2}p.component = pm2.component AND p.marker_2 = pm2.marker
-                        WHERE {qualified_comp_where} AND {qualified_marker_where};
+                        WHERE {comp_where} AND {marker_where};
                     """
             else:
                 sql = f"""SELECT * FROM proximity
@@ -332,9 +325,12 @@ class QueryBuilder:
             )
 
         params: dict[str, object] = {}
-        comp_where = where_in_or_eq("component", "components", components, params)
-        m1_where = where_in_or_eq("marker_1", "markers", markers, params)
-        m2_where = where_in_or_eq("marker_2", "markers", markers, params)
+        prefix = "p." if passing_markers_table is not None else ""
+        comp_where = where_in_or_eq(
+            f"{prefix}component", "components", components, params
+        )
+        m1_where = where_in_or_eq(f"{prefix}marker_1", "markers", markers, params)
+        m2_where = where_in_or_eq(f"{prefix}marker_2", "markers", markers, params)
         marker_where = (
             m1_where
             if m1_where in ("TRUE", "FALSE")
@@ -349,21 +345,13 @@ class QueryBuilder:
             sample_cond_2 = (
                 "p.sample = pm2.sample AND " if passing_markers_has_sample else ""
             )
-            qualified_comp_where = (
-                f"p.{comp_where}" if comp_where not in {"TRUE", "FALSE"} else comp_where
-            )
-            qualified_marker_where = (
-                "(p.marker_1 IN $markers AND p.marker_2 IN $markers)"
-                if markers
-                else marker_where
-            )
             return Query(
                 sql=f"""SELECT COUNT(*) FROM proximity p
                             SEMI JOIN {quoted_passing} pm1
                                 ON {sample_cond_1}p.component = pm1.component AND p.marker_1 = pm1.marker
                             SEMI JOIN {quoted_passing} pm2
                                 ON {sample_cond_2}p.component = pm2.component AND p.marker_2 = pm2.marker
-                            WHERE {qualified_comp_where} AND {qualified_marker_where};
+                            WHERE {comp_where} AND {marker_where};
                     """,
                 params=params,
             )
