@@ -274,21 +274,36 @@ class QueryBuilder:
         components: list[str] | None,
         markers: list[str] | None,
         calculate_from_edgelist: bool = False,
+        add_log2_ratio: bool = False,
     ) -> Query:
         """Build a proximity data query."""
+        params: dict[str, object]
         if calculate_from_edgelist:
             sql, params = jcs_with_analytical_stats(
                 components=components,
                 markers=markers,
+                add_log2_ratio=add_log2_ratio,
             )
         else:
-            sql = f"""SELECT * FROM proximity
-                        WHERE  {self._optimized_component_where_condition(components)} AND
-                                {"(marker_1 IN $markers AND marker_2 IN $markers)" if markers else "TRUE"};
-                    """
-            params = self._normalize_components_param(components)
-            if markers is not None:
+            if components is not None and len(components) == 0:
+                comp_where = "FALSE"
+                params = {}
+            else:
+                comp_where = self._optimized_component_where_condition(components)
+                params = self._normalize_components_param(components)
+
+            if markers is None:
+                marker_where = "TRUE"
+            elif not markers:
+                marker_where = "FALSE"
+            else:
+                marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
                 params["markers"] = markers
+
+            sql = f"""SELECT * FROM proximity
+                        WHERE  {comp_where} AND
+                                {marker_where};
+                    """
         return Query(sql=sql, params=params)
 
     def proximity_len_query(
@@ -301,37 +316,58 @@ class QueryBuilder:
         if calculate_from_edgelist:
             return self._calculate_proximity_length_from_edgelist(components, markers)
 
+        if components is not None and len(components) == 0:
+            comp_where = "FALSE"
+            params: dict[str, object] = {}
         else:
+            comp_where = self._optimized_component_where_condition(components)
             params = self._normalize_components_param(components)
-            if markers is not None:
-                params["markers"] = markers
-            return Query(
-                sql=f"""SELECT COUNT(*) FROM proximity
-                            WHERE {self._optimized_component_where_condition(components)} AND
-                                {"(marker_1 IN $markers AND marker_2 IN $markers)" if markers else "TRUE"};
-                        """,
-                params=params,
-            )
+
+        if markers is None:
+            marker_where = "TRUE"
+        elif not markers:
+            marker_where = "FALSE"
+        else:
+            marker_where = "(marker_1 IN $markers AND marker_2 IN $markers)"
+            params["markers"] = markers
+
+        return Query(
+            sql=f"""SELECT COUNT(*) FROM proximity
+                        WHERE {comp_where} AND
+                            {marker_where};
+                    """,
+            params=params,
+        )
 
     def _calculate_proximity_length_from_edgelist(
         self, components: list[str] | None, markers: list[str] | None
     ) -> Query:
-        params = self._normalize_components_param(components)
-        if markers is not None:
+        if components is not None and len(components) == 0:
+            comp_where = "FALSE"
+            params: dict[str, object] = {}
+        else:
+            comp_where = self._optimized_component_where_condition(components)
+            params = self._normalize_components_param(components)
+
+        if markers is None:
+            marker_where = "TRUE"
+        elif not markers:
+            marker_where = "FALSE"
+        else:
+            marker_where = "(m.marker IN $markers)"
             params["markers"] = markers
 
         query = f"""
-        SELECT CAST(SUM(marker_count * (marker_count+1) / 2) AS INTEGER) AS count
+        SELECT COALESCE(CAST(SUM(marker_count * (marker_count + 1) / 2) AS BIGINT), 0) AS count
         FROM (
-            SELECT component, COUNT(DISTINCT marker) AS marker_count
+            SELECT m.sample, m.component, COUNT(DISTINCT m.marker) AS marker_count
             FROM (
-                SELECT component, marker_1 AS marker FROM edgelist
+                SELECT sample, component, marker_1 AS marker FROM edgelist WHERE {comp_where}
                 UNION
-                SELECT component, marker_2 AS marker FROM edgelist
-            )
-            WHERE {self._optimized_component_where_condition(components)} AND
-                    {"(marker IN $markers)" if markers else "TRUE"}
-            GROUP BY component
+                SELECT sample, component, marker_2 AS marker FROM edgelist WHERE {comp_where}
+            ) m
+            WHERE {marker_where}
+            GROUP BY m.sample, m.component
         )
         """
         return Query(sql=query, params=params)
