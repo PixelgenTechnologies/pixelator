@@ -11,10 +11,14 @@ import pandas as pd
 import polars as pl
 import pytest
 from pandas.testing import assert_frame_equal
+from scipy import sparse
 from scipy.stats import mannwhitneyu
+from statsmodels.stats.multitest import multipletests
 
 from pixelator.pna.analysis.analysis import ProximityAnalysis
 from pixelator.pna.analysis.proximity import (
+    _MWU_CHUNK_SIZE,
+    _sparse_row_medians,
     calculate_differential_proximity,
     jcs_with_analytical_stats_from_edgelist,
 )
@@ -911,6 +915,412 @@ def test_calculate_differential_proximity_group_vars_rejects_the_contrast_column
             targets=["B"],
             group_vars="cell_type",
         )
+
+
+def _reference_differential_proximity(
+    proximity: pd.DataFrame,
+    contrast_column: str,
+    reference: str,
+    targets: list[str],
+    diff_threshold: float = 0.01,
+    min_pct: float = 0.0,
+    min_diff_pct: float = float("-inf"),
+    p_adjust_method: str = "bonferroni",
+) -> pd.DataFrame:
+    """Scalar reference implementation for numerical parity checks."""
+    pad_missing = "component" in proximity.columns
+    comps = (
+        proximity[[contrast_column, "component"]].drop_duplicates()
+        if pad_missing
+        else None
+    )
+    rows = []
+    for target in targets:
+        target_data = proximity[proximity[contrast_column].isin([reference, target])]
+        ref_comps = (
+            comps.loc[comps[contrast_column].eq(reference), "component"].to_numpy()
+            if comps is not None
+            else None
+        )
+        tgt_comps = (
+            comps.loc[comps[contrast_column].eq(target), "component"].to_numpy()
+            if comps is not None
+            else None
+        )
+        for (m1, m2), group in target_data.groupby(["marker_1", "marker_2"]):
+            if pad_missing:
+                scores = pd.Series(
+                    group["log2_ratio"].to_numpy(),
+                    index=pd.Index(group["component"].to_numpy()),
+                )
+                ref_vals = scores.reindex(ref_comps).fillna(0).to_numpy()
+                tgt_vals = scores.reindex(tgt_comps).fillna(0).to_numpy()
+            else:
+                ref_vals = group.loc[
+                    group[contrast_column] == reference, "log2_ratio"
+                ].to_numpy()
+                tgt_vals = group.loc[
+                    group[contrast_column] == target, "log2_ratio"
+                ].to_numpy()
+            if len(ref_vals) == 0 or len(tgt_vals) == 0:
+                continue
+            u_stat, p_value = mannwhitneyu(
+                ref_vals,
+                tgt_vals,
+                alternative="two-sided",
+                use_continuity=True,
+                method="asymptotic",
+            )
+            p_value = 1.0 if pd.isna(p_value) else float(p_value)
+            ref_med, tgt_med = float(np.median(ref_vals)), float(np.median(tgt_vals))
+            rows.append(
+                {
+                    "marker_1": m1,
+                    "marker_2": m2,
+                    "reference": reference,
+                    "target": target,
+                    "u_stat": float(u_stat),
+                    "p_value": p_value,
+                    "auc": float(u_stat) / (len(ref_vals) * len(tgt_vals)),
+                    "median_diff": tgt_med - ref_med,
+                    "tgt_median": tgt_med,
+                    "ref_median": ref_med,
+                    "n_ref": len(ref_vals),
+                    "n_tgt": len(tgt_vals),
+                    "pct_ref": round(
+                        float(np.count_nonzero(ref_vals != 0)) / len(ref_vals), 3
+                    ),
+                    "pct_tgt": round(
+                        float(np.count_nonzero(tgt_vals != 0)) / len(tgt_vals), 3
+                    ),
+                }
+            )
+    df = pd.DataFrame(rows)
+    pct_max = df[["pct_ref", "pct_tgt"]].max(axis=1)
+    pct_min = df[["pct_ref", "pct_tgt"]].min(axis=1)
+    keep = (
+        (df["median_diff"].abs() >= diff_threshold)
+        & (pct_max >= min_pct)
+        & ((pct_max - pct_min) >= min_diff_pct)
+    )
+    df = df.loc[keep].reset_index(drop=True)
+    df["p_adjusted"] = multipletests(df["p_value"], method=p_adjust_method)[1]
+    return df
+
+
+@pytest.mark.parametrize("p_adjust_method", ["bonferroni", "fdr_bh"])
+@pytest.mark.parametrize("diff_threshold", [0.0, 0.25])
+def test_calculate_differential_proximity_matches_scalar_reference_padded(
+    p_adjust_method, diff_threshold
+):
+    """Vectorized padded path matches scalar Mann-Whitney U and FDR exactly."""
+    rng = np.random.default_rng(12345)
+    ref_comps = [f"r{i}" for i in range(12)]
+    t1_comps = [f"t1_{i}" for i in range(15)]
+    t2_comps = [f"t2_{i}" for i in range(10)]
+    all_comps = ref_comps + t1_comps + t2_comps
+    comp_to_group = {c: "R" for c in ref_comps}
+    comp_to_group.update({c: "T1" for c in t1_comps})
+    comp_to_group.update({c: "T2" for c in t2_comps})
+
+    records = []
+    # Mix of normal, partially tied, fully tied, sparse (missing components), and NaN metric.
+    pairs = [
+        ("M3", "M1"),
+        ("M1", "M2"),
+        ("M1", "M1"),
+        ("M2", "M2"),
+        ("M2", "M3"),
+        ("M4", "M4"),
+    ]
+    for m1, m2 in pairs:
+        for comp in all_comps:
+            grp = comp_to_group[comp]
+            if (m1, m2) == ("M1", "M1"):
+                # Fully tied across all groups
+                val = 2.0
+            elif (m1, m2) == ("M2", "M2"):
+                # Sparse pair missing from half the components
+                if rng.random() < 0.5:
+                    continue
+                val = (
+                    float(rng.integers(-2, 3))
+                    if grp == "R"
+                    else float(rng.integers(0, 5))
+                )
+            elif (m1, m2) == ("M4", "M4"):
+                # Contains explicit NaNs which should zero-pad just like missing rows
+                val = (
+                    np.nan
+                    if rng.random() < 0.3
+                    else float(rng.normal(1.5 if grp == "T1" else 0.0))
+                )
+            else:
+                shift = {"R": 0.0, "T1": 0.8, "T2": -0.5}[grp]
+                val = float(np.round(rng.normal(shift, 1.0), 1))
+            records.append(
+                {
+                    "component": comp,
+                    "group": grp,
+                    "marker_1": m1,
+                    "marker_2": m2,
+                    "log2_ratio": val,
+                }
+            )
+    proximity = pd.DataFrame(records)
+
+    actual = calculate_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T2", "T1"],
+        diff_threshold=diff_threshold,
+        min_pct=0.2,
+        min_diff_pct=-0.5,
+        p_adjust_method=p_adjust_method,
+    )
+    expected = _reference_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T2", "T1"],
+        diff_threshold=diff_threshold,
+        min_pct=0.2,
+        min_diff_pct=-0.5,
+        p_adjust_method=p_adjust_method,
+    )
+    assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("p_adjust_method", ["bonferroni", "fdr_bh"])
+def test_calculate_differential_proximity_matches_scalar_reference_without_component(
+    p_adjust_method,
+):
+    """Observed-only path handles uneven group sizes, ties, and NaNs accurately."""
+    rows = [
+        # Pair 1: uneven sizes (4 vs 7), clear shift
+        *[("R", "M2", "M1", v) for v in [0.5, 1.0, 1.0, 1.5]],
+        *[("T", "M2", "M1", v) for v in [3.0, 3.5, 4.0, 4.0, 4.5, 5.0, 5.5]],
+        # Pair 2: all tied across uneven groups (3 vs 2) -> p_value == 1.0
+        *[("R", "M1", "M1", 2.0) for _ in range(3)],
+        *[("T", "M1", "M1", 2.0) for _ in range(2)],
+        # Pair 3: contains NaN in metric -> must be dropped (not omitted via nan_policy)
+        *[("R", "M1", "M3", v) for v in [1.0, np.nan, 1.0]],
+        *[("T", "M1", "M3", v) for v in [5.0, 6.0, 7.0]],
+        # Pair 4: only in reference -> skipped
+        *[("R", "M9", "M9", v) for v in [1.0, 2.0]],
+        # Pair 5: equal lengths (3 vs 3) with negative diff
+        *[("R", "M3", "M3", v) for v in [5.0, 6.0, 7.0]],
+        *[("T", "M3", "M3", v) for v in [1.0, 1.0, 2.0]],
+    ]
+    proximity = pd.DataFrame(
+        rows, columns=["group", "marker_1", "marker_2", "log2_ratio"]
+    )
+
+    actual = calculate_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method=p_adjust_method,
+    )
+    expected = _reference_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method=p_adjust_method,
+    )
+    assert ("M1", "M3") not in set(zip(actual["marker_1"], actual["marker_2"]))
+    assert_frame_equal(actual, expected, check_exact=True)
+
+
+@pytest.mark.parametrize("with_component", [True, False])
+def test_calculate_differential_proximity_single_surviving_pair(with_component):
+    """A single surviving pair returns a 1-row frame with exact columns and dtypes."""
+    data = {
+        "sample": ["A"] * 10 + ["B"] * 10 + ["A"] * 10 + ["B"] * 10,
+        "marker_1": ["M1"] * 20 + ["M2"] * 20,
+        "marker_2": ["M1"] * 20 + ["M2"] * 20,
+        "log2_ratio": [1.0] * 10 + [1.0] * 10 + [0.5] * 10 + [3.5] * 10,
+    }
+    if with_component:
+        data["component"] = [f"c{i}" for i in range(20)] * 2
+    proximity = pd.DataFrame(data)
+
+    result = calculate_differential_proximity(
+        proximity,
+        contrast_column="sample",
+        reference="A",
+        targets=["B"],
+        diff_threshold=1.0,
+    )
+    assert len(result) == 1
+    assert result.loc[0, "marker_1"] == "M2"
+    assert result.loc[0, "marker_2"] == "M2"
+    assert result.loc[0, "p_adjusted"] == result.loc[0, "p_value"]
+    assert result["n_ref"].dtype == np.int64
+    assert result["n_tgt"].dtype == np.int64
+    assert result["u_stat"].dtype == np.float64
+    assert result["p_value"].dtype == np.float64
+
+
+def test_calculate_differential_proximity_pct_rounding_and_filters():
+    """Detection-rate rounding and min_pct/min_diff_pct filtering match Python round."""
+    # 1/80 = 0.0125 -> Python round(0.0125, 3) == 0.013 (whereas np.round gives 0.012).
+    ref_comps = [f"r{i}" for i in range(80)]
+    tgt_comps = [f"t{i}" for i in range(80)]
+    proximity = pd.DataFrame(
+        {
+            "component": ref_comps + tgt_comps,
+            "sample": ["A"] * 80 + ["B"] * 80,
+            "marker_1": ["M1"] * 160,
+            "marker_2": ["M1"] * 160,
+            "log2_ratio": [5.0] + [0.0] * 79 + [0.0] * 80,
+        }
+    )
+
+    kept = calculate_differential_proximity(
+        proximity,
+        contrast_column="sample",
+        reference="A",
+        targets=["B"],
+        diff_threshold=0.0,
+        min_pct=0.013,
+        min_diff_pct=0.013,
+    )
+    assert len(kept) == 1
+    assert kept.loc[0, "pct_ref"] == 0.013
+    assert kept.loc[0, "pct_tgt"] == 0.0
+
+    dropped = calculate_differential_proximity(
+        proximity,
+        contrast_column="sample",
+        reference="A",
+        targets=["B"],
+        diff_threshold=0.0,
+        min_pct=0.014,
+    )
+    assert dropped.empty
+    assert list(dropped.columns) == list(kept.columns)
+
+
+def test_calculate_differential_proximity_target_equals_reference():
+    """Comparing a group to itself handles shared component indices cleanly."""
+    proximity = pd.DataFrame(
+        {
+            "component": [f"a{i}" for i in range(10)],
+            "sample": ["A"] * 10,
+            "marker_1": ["M1"] * 10,
+            "marker_2": ["M1"] * 10,
+            "log2_ratio": [float(i) for i in range(10)],
+        }
+    )
+    result = calculate_differential_proximity(
+        proximity,
+        contrast_column="sample",
+        reference="A",
+        targets=["A"],
+        diff_threshold=0.0,
+    )
+    assert len(result) == 1
+    assert result.loc[0, "median_diff"] == 0.0
+    assert result.loc[0, "n_ref"] == 10
+    assert result.loc[0, "n_tgt"] == 10
+    assert result.loc[0, "p_value"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("n_cols", [1, 2, 3, 4, 5, 10, 11])
+def test_sparse_row_medians_matches_dense_across_signed_patterns(n_cols):
+    """Sparse row medians match np.median for odd/even widths and signed patterns."""
+    rng = np.random.default_rng(100 + n_cols)
+    rows = [
+        np.zeros(n_cols),
+        -np.arange(1, n_cols + 1, dtype=np.float64),
+        np.arange(1, n_cols + 1, dtype=np.float64),
+    ]
+    # Add mixed signed rows across sparsity levels, including zero-straddling medians.
+    for density in (0.15, 0.4, 0.6, 0.85, 1.0):
+        for shift in (-2.0, 0.0, 2.0):
+            vals = rng.normal(shift, 1.5, size=n_cols)
+            mask = rng.random(n_cols) < density
+            row = np.where(mask, vals, 0.0)
+            rows.append(row)
+    # Explicit boundary rows when n_cols >= 4: (-, -, 0, +) and (-, 0, +, +).
+    if n_cols >= 4:
+        r_neg_zero = np.zeros(n_cols)
+        r_neg_zero[: n_cols // 2] = -np.arange(1, n_cols // 2 + 1)
+        r_neg_zero[-1] = 5.0
+        rows.append(r_neg_zero)
+
+        r_zero_pos = np.zeros(n_cols)
+        r_zero_pos[0] = -5.0
+        r_zero_pos[-(n_cols // 2) :] = np.arange(1, n_cols // 2 + 1)
+        rows.append(r_zero_pos)
+
+    dense = np.vstack(rows)
+    csr = sparse.csr_matrix(dense)
+    csr.eliminate_zeros()
+
+    np.testing.assert_allclose(
+        _sparse_row_medians(csr), np.median(dense, axis=1), rtol=0.0, atol=0.0
+    )
+
+
+def test_calculate_differential_proximity_multi_chunk_matches_reference():
+    """Surviving pairs spanning multiple MWU chunks (with a trailing 1-row chunk) match."""
+    rng = np.random.default_rng(777)
+    n_pairs = _MWU_CHUNK_SIZE + 1
+    ref_comps = [f"r{i}" for i in range(10)]
+    tgt_comps = [f"t{i}" for i in range(11)]
+    records = []
+    for p in range(n_pairs):
+        m1 = f"M{p:04d}"
+        m2 = f"N{p:04d}"
+        for c in ref_comps:
+            if rng.random() < 0.6:
+                records.append(
+                    {
+                        "component": c,
+                        "group": "R",
+                        "marker_1": m1,
+                        "marker_2": m2,
+                        "log2_ratio": float(rng.normal(-0.5, 1.0)),
+                    }
+                )
+        for c in tgt_comps:
+            if rng.random() < 0.6:
+                records.append(
+                    {
+                        "component": c,
+                        "group": "T",
+                        "marker_1": m1,
+                        "marker_2": m2,
+                        "log2_ratio": float(rng.normal(1.0, 1.0)),
+                    }
+                )
+    proximity = pd.DataFrame(records)
+
+    actual = calculate_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method="fdr_bh",
+    )
+    expected = _reference_differential_proximity(
+        proximity,
+        contrast_column="group",
+        reference="R",
+        targets=["T"],
+        diff_threshold=0.0,
+        p_adjust_method="fdr_bh",
+    )
+    assert len(actual) == n_pairs
+    assert_frame_equal(actual, expected, check_exact=True)
 
 
 @pytest.mark.parametrize(

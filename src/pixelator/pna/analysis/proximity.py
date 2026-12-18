@@ -9,6 +9,7 @@ from typing import Callable, List, Literal
 import numpy as np
 import pandas as pd
 import polars as pl
+from scipy import sparse
 from scipy.stats import mannwhitneyu
 from statsmodels.stats.multitest import multipletests
 
@@ -573,22 +574,263 @@ def _one_label_per_component(
     return labels
 
 
-def _metric_on_components(
-    group: pd.DataFrame, metric: str, components: np.ndarray
-) -> np.ndarray:
-    """Align ``metric`` to ``components``, filling components with no row with 0."""
-    scores = pd.Series(
-        group[metric].to_numpy(),
-        index=pd.Index(group["component"].to_numpy()),
+def _detection_rates(nonzero_counts: np.ndarray, n: int) -> np.ndarray:
+    """Fraction of non-zero values per pair, rounded to 3 decimals."""
+    return np.fromiter(
+        (round(count / n, 3) for count in nonzero_counts.tolist()),
+        dtype=np.float64,
+        count=len(nonzero_counts),
     )
-    return scores.reindex(components).fillna(0).to_numpy()
 
 
-def _detection_rate(values: np.ndarray) -> float:
-    """Fraction of values that are non-zero, rounded to 3 decimals."""
-    if len(values) == 0:
-        return 0.0
-    return round(float(np.count_nonzero(np.asarray(values) != 0)) / len(values), 3)
+def _factorize_marker_pairs(
+    target_data: pd.DataFrame,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Factorize non-null (marker_1, marker_2) pairs in ascending sorted order."""
+    m1_codes, m1_uniques = pd.factorize(target_data["marker_1"], sort=True)
+    m2_codes, m2_uniques = pd.factorize(target_data["marker_2"], sort=True)
+    n_m2 = len(m2_uniques)
+    valid = (m1_codes >= 0) & (m2_codes >= 0)
+    if n_m2 == 0 or not bool(valid.any()):
+        empty_idx = np.array([], dtype=np.int64)
+        empty_markers = np.array([], dtype=object)
+        return valid, empty_idx, empty_markers, empty_markers
+
+    pair_keys = m1_codes[valid].astype(np.int64, copy=False) * n_m2 + m2_codes[valid]
+    unique_keys, pair_idx = np.unique(pair_keys, return_inverse=True)
+    pair_m1 = np.asarray(m1_uniques[unique_keys // n_m2])
+    pair_m2 = np.asarray(m2_uniques[unique_keys % n_m2])
+    return valid, pair_idx, pair_m1, pair_m2
+
+
+_MWU_CHUNK_SIZE = 256
+
+
+def _sparse_row_medians(csr: sparse.csr_matrix) -> np.ndarray:
+    """Compute exact per-row medians of a CSR matrix with signed non-zero values.
+
+    Implicit zeros sit between negative and positive entries in sorted order.
+    Rows where both median positions fall inside the zero block return 0.0
+    without sorting.
+    """
+    n_rows, n_cols = csr.shape
+    medians = np.zeros(n_rows, dtype=np.float64)
+    if n_rows == 0 or n_cols == 0 or csr.nnz == 0:
+        return medians
+
+    indptr = csr.indptr
+    data = csr.data
+    r_lo = (n_cols - 1) // 2
+    r_hi = n_cols // 2
+
+    nnz_per_row = np.diff(indptr)
+    zeros_per_row = n_cols - nnz_per_row
+
+    # Prefix sum of negative entries gives per-row negative counts in O(nnz).
+    neg_prefix = np.empty(len(data) + 1, dtype=np.int64)
+    neg_prefix[0] = 0
+    np.cumsum(data < 0.0, dtype=np.int64, out=neg_prefix[1:])
+    neg_per_row = neg_prefix[indptr[1:]] - neg_prefix[indptr[:-1]]
+
+    zero_covers_median = (neg_per_row <= r_lo) & (r_hi < neg_per_row + zeros_per_row)
+    needs_sort = np.flatnonzero((nnz_per_row > 0) & ~zero_covers_median)
+
+    for row_idx in needs_sort:
+        sorted_nz = np.sort(data[indptr[row_idx] : indptr[row_idx + 1]])
+        n_neg = int(neg_per_row[row_idx])
+        n_zero = int(zeros_per_row[row_idx])
+        v_lo = (
+            sorted_nz[r_lo]
+            if r_lo < n_neg
+            else (0.0 if r_lo < n_neg + n_zero else sorted_nz[r_lo - n_zero])
+        )
+        if r_hi == r_lo:
+            medians[row_idx] = v_lo
+        else:
+            v_hi = (
+                sorted_nz[r_hi]
+                if r_hi < n_neg
+                else (0.0 if r_hi < n_neg + n_zero else sorted_nz[r_hi - n_zero])
+            )
+            medians[row_idx] = 0.5 * (v_lo + v_hi)
+
+    return medians
+
+
+def _differential_target_padded(
+    target_data: pd.DataFrame,
+    reference: str,
+    target: str,
+    metric: str,
+    ref_components: np.ndarray,
+    tgt_components: np.ndarray,
+    diff_threshold: float,
+    min_pct: float,
+    min_diff_pct: float,
+) -> pd.DataFrame | None:
+    """Vectorized differential test for one target with missing scores zero-padded."""
+    n_ref = len(ref_components)
+    n_tgt = len(tgt_components)
+    if n_ref == 0 or n_tgt == 0:
+        return None
+
+    valid, pair_idx, pair_m1, pair_m2 = _factorize_marker_pairs(target_data)
+    n_pairs = len(pair_m1)
+    if n_pairs == 0:
+        return None
+    if not bool(valid.all()):
+        target_data = target_data.loc[valid]
+
+    comp_vals = target_data["component"].to_numpy()
+    metric_vals = target_data[metric].to_numpy(dtype=np.float64, na_value=np.nan)
+    nonzero_valid = ~np.isnan(metric_vals) & (metric_vals != 0.0)
+
+    # _collapse_duplicate_scores guarantees unique (pair, component) entries,
+    # so CSR construction never sums duplicate coordinates.
+    ref_col = pd.Index(ref_components).get_indexer(comp_vals)
+    in_ref = (ref_col >= 0) & nonzero_valid
+    ref_csr = sparse.csr_matrix(
+        (metric_vals[in_ref], (pair_idx[in_ref], ref_col[in_ref])),
+        shape=(n_pairs, n_ref),
+        dtype=np.float64,
+    )
+
+    tgt_col = pd.Index(tgt_components).get_indexer(comp_vals)
+    in_tgt = (tgt_col >= 0) & nonzero_valid
+    tgt_csr = sparse.csr_matrix(
+        (metric_vals[in_tgt], (pair_idx[in_tgt], tgt_col[in_tgt])),
+        shape=(n_pairs, n_tgt),
+        dtype=np.float64,
+    )
+
+    ref_median = _sparse_row_medians(ref_csr)
+    tgt_median = _sparse_row_medians(tgt_csr)
+    median_diff = tgt_median - ref_median
+    pct_ref = _detection_rates(np.diff(ref_csr.indptr), n_ref)
+    pct_tgt = _detection_rates(np.diff(tgt_csr.indptr), n_tgt)
+
+    pct_max = np.maximum(pct_ref, pct_tgt)
+    pct_min = np.minimum(pct_ref, pct_tgt)
+    keep = (
+        (np.abs(median_diff) >= diff_threshold)
+        & (pct_max >= min_pct)
+        & ((pct_max - pct_min) >= min_diff_pct)
+    )
+    keep_rows = np.flatnonzero(keep)
+    n_kept = len(keep_rows)
+    if n_kept == 0:
+        return None
+
+    u_stat = np.empty(n_kept, dtype=np.float64)
+    p_value = np.empty(n_kept, dtype=np.float64)
+    for start in range(0, n_kept, _MWU_CHUNK_SIZE):
+        end = min(start + _MWU_CHUNK_SIZE, n_kept)
+        chunk_rows = keep_rows[start:end]
+        mwu = mannwhitneyu(
+            ref_csr[chunk_rows].toarray(),
+            tgt_csr[chunk_rows].toarray(),
+            alternative="two-sided",
+            use_continuity=True,
+            method="asymptotic",
+            axis=1,
+        )
+        u_stat[start:end] = np.atleast_1d(np.asarray(mwu.statistic, dtype=np.float64))
+        p_value[start:end] = np.atleast_1d(np.asarray(mwu.pvalue, dtype=np.float64))
+
+    # Every value tied makes the null variance zero, so the approximation is
+    # undefined. The groups do not differ.
+    p_value = np.where(np.isnan(p_value), 1.0, p_value)
+    auc = u_stat / (n_ref * n_tgt)
+
+    return pd.DataFrame(
+        {
+            "marker_1": pair_m1[keep_rows],
+            "marker_2": pair_m2[keep_rows],
+            "reference": reference,
+            "target": target,
+            "u_stat": u_stat,
+            "p_value": p_value,
+            "auc": auc,
+            "median_diff": median_diff[keep_rows],
+            "tgt_median": tgt_median[keep_rows],
+            "ref_median": ref_median[keep_rows],
+            "n_ref": np.full(n_kept, n_ref, dtype=np.int64),
+            "n_tgt": np.full(n_kept, n_tgt, dtype=np.int64),
+            "pct_ref": pct_ref[keep_rows],
+            "pct_tgt": pct_tgt[keep_rows],
+        }
+    )
+
+
+def _differential_target_observed(
+    target_data: pd.DataFrame,
+    contrast_column: str,
+    reference: str,
+    target: str,
+    metric: str,
+    diff_threshold: float,
+    min_pct: float,
+    min_diff_pct: float,
+) -> pd.DataFrame | None:
+    """Differential test for one target using only observed rows (no component id)."""
+    rows = []
+    for (marker_1, marker_2), group in target_data.groupby(["marker_1", "marker_2"]):
+        ref_vals = group.loc[group[contrast_column] == reference, metric].to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        tgt_vals = group.loc[group[contrast_column] == target, metric].to_numpy(
+            dtype=np.float64, na_value=np.nan
+        )
+        if len(ref_vals) == 0 or len(tgt_vals) == 0:
+            continue
+
+        ref_median = float(np.median(ref_vals))
+        tgt_median = float(np.median(tgt_vals))
+        median_diff = tgt_median - ref_median
+        pct_ref = round(float(np.count_nonzero(ref_vals != 0)) / len(ref_vals), 3)
+        pct_tgt = round(float(np.count_nonzero(tgt_vals != 0)) / len(tgt_vals), 3)
+        pct_max = max(pct_ref, pct_tgt)
+        pct_min = min(pct_ref, pct_tgt)
+        if not (
+            abs(median_diff) >= diff_threshold
+            and pct_max >= min_pct
+            and (pct_max - pct_min) >= min_diff_pct
+        ):
+            continue
+
+        u_stat, p_value = mannwhitneyu(
+            ref_vals,
+            tgt_vals,
+            alternative="two-sided",
+            use_continuity=True,
+            method="asymptotic",
+        )
+        # Every value tied makes the null variance zero, so the approximation is
+        # undefined. The groups do not differ.
+        if np.isnan(p_value):
+            p_value = 1.0
+        rows.append(
+            {
+                "marker_1": marker_1,
+                "marker_2": marker_2,
+                "reference": reference,
+                "target": target,
+                "u_stat": float(u_stat),
+                "p_value": float(p_value),
+                "auc": float(u_stat) / (len(ref_vals) * len(tgt_vals)),
+                "median_diff": median_diff,
+                "tgt_median": tgt_median,
+                "ref_median": ref_median,
+                "n_ref": len(ref_vals),
+                "n_tgt": len(tgt_vals),
+                "pct_ref": pct_ref,
+                "pct_tgt": pct_tgt,
+            }
+        )
+
+    if not rows:
+        return None
+    return pd.DataFrame(rows)
 
 
 def _component_groups(
@@ -647,44 +889,6 @@ def _component_groups(
             _require_no_missing_labels(proximity_df, [contrast_column], "proximity_df")
         return _one_label_per_component(proximity_df, contrast_column)
     return None
-
-
-def _filter_pair_results(
-    results_df: pd.DataFrame,
-    diff_threshold: float,
-    min_pct: float,
-    min_diff_pct: float,
-) -> pd.DataFrame:
-    """Drop pairs that fail the median-difference or detection-rate thresholds."""
-    if results_df.empty:
-        return results_df
-    pct_max = results_df[["pct_ref", "pct_tgt"]].max(axis=1)
-    pct_min = results_df[["pct_ref", "pct_tgt"]].min(axis=1)
-    keep = (
-        (results_df["median_diff"].abs() >= diff_threshold)
-        & (pct_max >= min_pct)
-        & ((pct_max - pct_min) >= min_diff_pct)
-    )
-    return results_df.loc[keep].reset_index(drop=True)
-
-
-def _perform_mannwhitneyu_test(ref_group, tgt_group):
-    u_stat, p_value = mannwhitneyu(
-        ref_group,
-        tgt_group,
-        alternative="two-sided",
-        use_continuity=True,
-        method="asymptotic",
-    )
-    # Every value tied makes the null variance zero, so the approximation is
-    # undefined. The groups do not differ.
-    if pd.isna(p_value):
-        p_value = 1.0
-    auc = u_stat / (len(ref_group) * len(tgt_group))
-    tgt_median = np.median(tgt_group)
-    ref_median = np.median(ref_group)
-    median_diff = tgt_median - ref_median
-    return u_stat, p_value, auc, median_diff, tgt_median, ref_median
 
 
 def _filter_metric_type(proximity_df: pd.DataFrame, metric_type: str) -> pd.DataFrame:
@@ -885,87 +1089,54 @@ def _differential_proximity_one_comparison(
             kept_targets.append(target)
         targets = kept_targets
 
-    def calc_targets_differential():
-        """Yield a Mann-Whitney result for each marker pair and target.
+    ref_components = (
+        group_components.loc[
+            group_components[contrast_column].eq(reference), "component"
+        ].to_numpy()
+        if pad_missing and group_components is not None
+        else None
+    )
 
-        For each target, keep the proximity rows labeled with that target or
-        the reference. When ``min_n_obs`` is positive, drop marker pairs that
-        do not have more than that many detected rows in both groups. A
-        target with no remaining rows is skipped. When component ids are
-        available, align ``metric`` to every component in the two groups and
-        fill a missing score with 0. Otherwise use the observed scores, and
-        skip a pair that is missing from either group. Each remaining pair
-        is tested with a two-sided Mann-Whitney U test.
-
-        Yields:
-            One Series per tested marker pair and target, with ``marker_1``,
-            ``marker_2``, ``reference``, ``target``, ``u_stat``, ``p_value``,
-            ``auc``, ``median_diff``, ``tgt_median``, ``ref_median``,
-            ``n_ref``, ``n_tgt``, ``pct_ref``, and ``pct_tgt``.
-        """
-        for target in targets:
-            target_data = _filter_target_data(
-                proximity_df, contrast_column, reference, target, metric, min_n_obs
+    target_frames: list[pd.DataFrame] = []
+    for target in targets:
+        target_data = _filter_target_data(
+            proximity_df, contrast_column, reference, target, metric, min_n_obs
+        )
+        if target_data.empty:
+            continue
+        if pad_missing:
+            assert group_components is not None and ref_components is not None
+            tgt_components = group_components.loc[
+                group_components[contrast_column].eq(target), "component"
+            ].to_numpy()
+            frame = _differential_target_padded(
+                target_data,
+                reference,
+                target,
+                metric,
+                ref_components,
+                tgt_components,
+                diff_threshold,
+                min_pct,
+                min_diff_pct,
             )
-            if target_data.empty:
-                continue
-            if pad_missing:
-                assert group_components is not None
-                comparison_components = group_components[
-                    group_components[contrast_column].isin([reference, target])
-                ]
-                ref_components = comparison_components.loc[
-                    comparison_components[contrast_column].eq(reference), "component"
-                ].to_numpy()
-                tgt_components = comparison_components.loc[
-                    comparison_components[contrast_column].eq(target), "component"
-                ].to_numpy()
-            else:
-                ref_components = None
-                tgt_components = None
+        else:
+            frame = _differential_target_observed(
+                target_data,
+                contrast_column,
+                reference,
+                target,
+                metric,
+                diff_threshold,
+                min_pct,
+                min_diff_pct,
+            )
+        if frame is not None:
+            target_frames.append(frame)
 
-            for (marker_1, marker_2), group in target_data.groupby(
-                ["marker_1", "marker_2"]
-            ):
-                if pad_missing:
-                    ref_group = _metric_on_components(group, metric, ref_components)
-                    tgt_group = _metric_on_components(group, metric, tgt_components)
-                else:
-                    ref_group = group.loc[group[contrast_column] == reference, metric]
-                    tgt_group = group.loc[group[contrast_column] == target, metric]
-
-                if len(ref_group) == 0 or len(tgt_group) == 0:
-                    continue
-
-                u_stat, p_value, auc, median_diff, tgt_median, ref_median = (
-                    _perform_mannwhitneyu_test(ref_group, tgt_group)
-                )
-                results = pd.Series(
-                    {
-                        "marker_1": marker_1,
-                        "marker_2": marker_2,
-                        "reference": reference,
-                        "target": target,
-                        "u_stat": u_stat,
-                        "p_value": p_value,
-                        "auc": auc,
-                        "median_diff": median_diff,
-                        "tgt_median": tgt_median,
-                        "ref_median": ref_median,
-                        "n_ref": len(ref_group),
-                        "n_tgt": len(tgt_group),
-                        "pct_ref": _detection_rate(ref_group),
-                        "pct_tgt": _detection_rate(tgt_group),
-                    }
-                )
-                yield results
-
-    results_df = pd.DataFrame(list(calc_targets_differential()))
-    if results_df.empty:
+    if not target_frames:
         return _empty_differential_proximity_result()
-    results_df = _filter_pair_results(results_df, diff_threshold, min_pct, min_diff_pct)
-    if results_df.empty:
-        return _empty_differential_proximity_result()
+    results_df = pd.concat(target_frames, ignore_index=True)
     results_df["p_adjusted"] = multipletests(
         results_df["p_value"], method=p_adjust_method
     )[1]
