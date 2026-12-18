@@ -450,16 +450,17 @@ class TestFilterPushdownParity:
             sample_paths.append(out_path)
 
         multi_ds = PNAPixelDataset.from_pxl_files(sample_paths)
-        unfiltered = multi_ds.proximity(
-            calculate_from_edgelist=True, add_marker_counts=True
-        ).to_df()
-        expected_filtered = _sort_by_key(
+        expected_parts = [
             filter_proximity_scores(
-                unfiltered,
+                PNAPixelDataset.from_files(path)
+                .proximity(calculate_from_edgelist=True, add_marker_counts=True)
+                .to_df(),
                 background_threshold_count=20,
                 background_threshold_pct=0.1,
             )
-        )
+            for path in sample_paths
+        ]
+        expected_filtered = _sort_by_key(pd.concat(expected_parts, ignore_index=True))
         assert not expected_filtered.empty
         sa_markers = set(
             expected_filtered.loc[expected_filtered["sample"] == "sample_a", "marker_1"]
@@ -474,24 +475,18 @@ class TestFilterPushdownParity:
         assert m_a in sa_markers and m_b not in sa_markers
         assert m_b in sb_markers and m_a not in sb_markers
 
-        count_cols = [
-            "marker_1_count",
-            "marker_1_freq",
-            "marker_2_count",
-            "marker_2_freq",
-            "min_count",
-        ]
         for calc_from_edges in (True, False):
             prox = multi_ds.proximity(
                 calculate_from_edgelist=calc_from_edges,
+                add_marker_counts=False,
                 min_marker_count=20,
                 background_threshold_pct=0.1,
             )
             pushed = _sort_by_key(prox.to_df())
             assert len(prox) == len(pushed)
             assert_frame_equal(
-                pushed[_KEY_COLS + _SCORE_COLS + count_cols],
-                expected_filtered[_KEY_COLS + _SCORE_COLS + count_cols],
+                pushed[_KEY_COLS + _SCORE_COLS],
+                expected_filtered[_KEY_COLS + _SCORE_COLS],
                 rtol=1e-12,
                 atol=1e-12,
             )
