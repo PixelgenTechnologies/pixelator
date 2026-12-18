@@ -50,7 +50,7 @@ class Edgelist:
     @property
     def components(self) -> set[str]:
         """Get the component names."""
-        if self._components:
+        if self._components is not None:
             return self._components
         adata = self._adata_helper.read_adata(
             add_clr_transform=False, add_log1p_transform=False

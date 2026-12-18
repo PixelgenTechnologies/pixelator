@@ -42,6 +42,19 @@ class TestEdgelistHelperInjection:
         assert edgelist.components == {"c1"}
         assert helper.read_adata_calls == 0
 
+    def test_empty_components_returns_empty_edgelist(
+        self, pxl_dataset: PNAPixelDataset
+    ):
+        """An explicit empty component filter consistently yields an empty edgelist."""
+        edgelist = Edgelist(view=pxl_dataset._view, components=[])
+
+        assert edgelist.components == set()
+        assert len(edgelist) == 0
+        assert edgelist.is_empty()
+        assert edgelist.to_polars().height == 0
+        assert edgelist.to_df().empty
+        assert list(edgelist.iterator()) == []
+
 
 class TestEdgelistIntegration:
     """Represent test edgelist integration."""

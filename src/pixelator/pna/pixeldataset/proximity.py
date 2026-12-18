@@ -82,7 +82,7 @@ class Proximity:
             calculate_from_edgelist=self._calculate_from_edgelist,
         )
         with self._view.open() as session:
-            return session.execute_scalar(query)
+            return int(session.execute_scalar(query))
 
     def is_empty(self):
         """Check if the proximity data is empty."""
@@ -143,12 +143,17 @@ class Proximity:
 
         return proximity_df
 
-    def _add_log2_ratio(self, proximity):
+    def _add_log2_ratio(self, proximity: pl.DataFrame) -> pl.DataFrame:
+        jc = proximity["join_count"].to_numpy().astype(np.float64, copy=False)
+        mean = (
+            proximity["join_count_expected_mean"]
+            .to_numpy()
+            .astype(np.float64, copy=False)
+        )
+        # Setting values < 1 to 1 avoids division by zero and log2(0)
+        log2_ratio = np.log2(np.maximum(jc, 1.0) / np.maximum(mean, 1.0))
         return proximity.with_columns(
-            log2_ratio=np.log2(
-                np.maximum(pl.col("join_count"), 1)
-                / np.maximum(pl.col("join_count_expected_mean"), 1)
-            )  # setting values <1 to 1 to avoid division by zero
+            log2_ratio=pl.Series("log2_ratio", log2_ratio, dtype=pl.Float64)
         )
 
     def _post_process(self, df: pl.DataFrame) -> pl.DataFrame:
@@ -162,20 +167,26 @@ class Proximity:
             df = self._add_marker_counts_to_proximity_df(adata, df)
 
         if self._add_log2_ratio_col:
-            df = self._add_log2_ratio(df)
+            if "log2_ratio" not in df.columns:
+                df = self._add_log2_ratio(df)
+            elif df.columns[-1] != "log2_ratio":
+                ordered = [col for col in df.columns if col != "log2_ratio"]
+                ordered.append("log2_ratio")
+                df = df.select(ordered)
 
         return df
 
     def to_df(self) -> pd.DataFrame:
-        """Get the edgelist as a pandas DataFrame."""
+        """Get the proximity data as a pandas DataFrame."""
         return self.to_polars().to_pandas()
 
     def to_polars(self) -> pl.DataFrame:
-        """Get the edgelist as a polars DataFrame."""
+        """Get the proximity data as a polars DataFrame."""
         query = self._query_builder.proximity_query(
             normalize_input_to_list(self._components),
             normalize_input_to_list(self._markers),
             calculate_from_edgelist=self._calculate_from_edgelist,
+            add_log2_ratio=(self._add_log2_ratio_col and self._calculate_from_edgelist),
         )
         with self._view.open() as session:
             df = session.execute_lazy(query).collect()
