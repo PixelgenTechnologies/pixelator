@@ -316,18 +316,8 @@ def refine_component(
             randomness=0.001,
             seed=LEIDEN_RANDOM_SEED,
         )
-        partitions_arr = leiden_result["partitions"]
-        if (
-            partitions_arr.size == 0 or np.unique(partitions_arr).size <= 1
-        ):  # No refinement happened
-            return (
-                pd.Series(dtype=int, name="count"),
-                0,
-                pd.Series(dtype=int, name="count"),
-            )
-
         leiden_communities = dict(
-            zip(leiden_result["umis"].tolist(), partitions_arr.tolist())
+            zip(leiden_result["umis"].tolist(), leiden_result["partitions"].tolist())
         )
         community_serie = merge_communities_with_many_crossing_edges(
             edgelist,
