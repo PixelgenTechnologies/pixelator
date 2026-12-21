@@ -17,6 +17,7 @@ import networkx as nx
 import numpy as np
 import pytest
 
+from pixelator.common.graph.backends.implementations import _networkx
 from pixelator.common.graph.backends.implementations._networkx import (
     coarsened_pmds_layout,
 )
@@ -86,12 +87,16 @@ def test_coarsened_pmds_layout_falls_back_when_leiden_yields_too_few_communities
     pivots = 10
     assert pivots < 0.2 * n_nodes
 
-    def _single_community(edges, **kwargs):
-        nodes = {u for u, v, _weight in edges} | {v for u, v, _weight in edges}
-        return 1.0, {node: 0 for node in nodes}
+    def _single_community(*, umi1, umi2, **kwargs):
+        umis = np.unique(np.concatenate([umi1, umi2])).astype(np.uint64)
+        return {
+            "umis": umis,
+            "partitions": np.zeros(len(umis), dtype=np.uint64),
+        }
 
     monkeypatch.setattr(
-        "pixelator.common.graph.backends.implementations._networkx.leiden",
+        _networkx,
+        "run_leiden_from_edges",
         _single_community,
     )
 

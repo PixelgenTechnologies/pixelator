@@ -16,8 +16,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import polars as pl
-from graspologic_native import leiden
-from pixelator_core import run_hybrid_community_detection
+from pixelator_core import run_hybrid_community_detection, run_leiden_from_edges
 
 from pixelator.common.duckdb_utils import connect_duckdb, duckdb_escape_literal
 from pixelator.common.utils import get_process_pool_executor
@@ -292,28 +291,34 @@ def refine_component(
         the discarded components after refinement.
     """
     with connect_duckdb(config=duckdb_config) as con:
+        partition_dir = Path(component_edgelists_path) / f"component={component_id}"
         edgelist = con.sql(
             """
             SELECT *
             FROM read_parquet($partition, hive_partitioning = true)
             """,
-            params={
-                "partition": f"{str(component_edgelists_path)}/component={component_id}"
-            },
+            params={"partition": str(partition_dir)},
         ).pl()
-        _, leiden_communities = leiden(
-            edgelist.select(pl.col("umi1").cast(pl.Utf8), pl.col("umi2").cast(pl.Utf8))
-            .with_columns(weight=pl.lit(1))
-            .rows(),
-            seed=LEIDEN_RANDOM_SEED,
-            use_modularity=True,
+        if edgelist.is_empty():
+            return (
+                pd.Series(dtype=int, name="count"),
+                0,
+                pd.Series(dtype=int, name="count"),
+            )
+
+        umi1 = edgelist["umi1"].cast(pl.UInt64).to_numpy()
+        umi2 = edgelist["umi2"].cast(pl.UInt64).to_numpy()
+        leiden_result = run_leiden_from_edges(
+            umi1=umi1,
+            umi2=umi2,
             resolution=refinement_options.leiden_resolution,
-            iterations=1,
+            max_iteration=None,
             randomness=0.001,
-            trials=1,
-            starting_communities=None,
+            seed=LEIDEN_RANDOM_SEED,
         )
-        leiden_communities = {int(k): v for k, v in leiden_communities.items()}  # type: ignore
+        leiden_communities = dict(
+            zip(leiden_result["umis"].tolist(), leiden_result["partitions"].tolist())
+        )
         community_serie = merge_communities_with_many_crossing_edges(
             edgelist,
             leiden_communities,

@@ -5,6 +5,7 @@ Copyright © 2023 Pixelgen Technologies AB.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import warnings
 from timeit import default_timer as timer
@@ -28,8 +29,8 @@ import numpy as np
 import pandas as pd
 import polars as pl
 import scipy as sp
-from graspologic_native import leiden
 from networkx.algorithms import bipartite as nx_bipartite
+from pixelator_core import run_leiden_from_edges
 from scipy.sparse import csr_matrix
 
 from pixelator.common.graph.backends.protocol import (
@@ -964,27 +965,24 @@ def coarsened_pmds_layout(
     res = resolution * n_edges / 1000
 
     # Run Leiden community detection
-    edges_with_weights = [
-        (str(u), str(v), float(d.get("weight", 1.0))) for u, v, d in g.edges(data=True)
-    ]
-
-    _, community_dict = leiden(
-        edges_with_weights,
+    edges = np.fromiter(
+        itertools.chain.from_iterable(g.edges()),
+        dtype=np.uint64,
+        count=2 * n_edges,
+    )
+    leiden_result = run_leiden_from_edges(
+        umi1=edges[0::2],
+        umi2=edges[1::2],
         resolution=res,
-        seed=seed if seed is not None else 42,
-        use_modularity=True,
-        iterations=1,
+        max_iteration=None,
         randomness=0.001,
-        trials=1,
-        starting_communities=None,
+        seed=seed if seed is not None else 42,
     )
 
-    nodes = list(g.nodes)
-
-    # Cast node to str here so it matches the keys in community_dict
-    membership = np.array([community_dict[str(node)] for node in nodes])
-
-    unique_communities = np.unique(membership)
+    nodes = leiden_result["umis"].tolist()
+    unique_communities, node_to_community_idx = np.unique(
+        leiden_result["partitions"], return_inverse=True
+    )
     n_communities = len(unique_communities)
 
     if n_communities <= dim:
@@ -992,13 +990,6 @@ def coarsened_pmds_layout(
         # Reusing the coarse-level pivot count can fall below pmds_layout's
         # 0.2 * n lower bound even when the caller passed a valid pivots.
         return _pmds_layout_normalized(g, dim=dim, pivots=n_nodes, seed=seed)
-
-    community_to_idx = {comm: i for i, comm in enumerate(unique_communities)}
-
-    # Cast node to str here as well
-    node_to_community_idx = np.array(
-        [community_to_idx[community_dict[str(n)]] for n in nodes]
-    )
 
     A_orig = nx.to_scipy_sparse_array(g, nodelist=nodes, weight=None, format="csr")
 
