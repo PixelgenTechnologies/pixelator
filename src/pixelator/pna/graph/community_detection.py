@@ -5,7 +5,6 @@ Copyright © 2025 Pixelgen Technologies AB.
 
 import multiprocessing
 import shutil
-import tempfile
 import time
 from concurrent.futures import as_completed
 from dataclasses import dataclass, field
@@ -17,7 +16,7 @@ import networkx as nx
 import numpy as np
 import pandas as pd
 import polars as pl
-from pixelator_core import run_hybrid_community_detection, run_leiden
+from pixelator_core import run_hybrid_community_detection, run_leiden_from_edges
 
 from pixelator.common.duckdb_utils import connect_duckdb, duckdb_escape_literal
 from pixelator.common.utils import get_process_pool_executor
@@ -307,42 +306,28 @@ def refine_component(
                 pd.Series(dtype=int, name="count"),
             )
 
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            tmp_path = Path(tmp_dir)
-            partition_files = sorted(partition_dir.glob("*.parquet"))
-            if (
-                len(partition_files) == 1
-                and edgelist["umi1"].dtype == pl.UInt64
-                and edgelist["umi2"].dtype == pl.UInt64
-            ):
-                leiden_input_path = partition_files[0]
-            else:
-                leiden_input_path = tmp_path / "edges.parquet"
-                edgelist.select(
-                    pl.col("umi1").cast(pl.UInt64),
-                    pl.col("umi2").cast(pl.UInt64),
-                ).write_parquet(leiden_input_path)
-
-            leiden_output_path = tmp_path / "partitions.parquet"
-            n_partitions, _ = run_leiden(
-                parquet_file=str(leiden_input_path),
-                resolution=refinement_options.leiden_resolution,
-                max_iteration=None,
-                partition=None,
-                output=str(leiden_output_path),
-                randomness=0.001,
-                seed=LEIDEN_RANDOM_SEED,
+        umi1 = edgelist["umi1"].cast(pl.UInt64).to_numpy()
+        umi2 = edgelist["umi2"].cast(pl.UInt64).to_numpy()
+        leiden_result = run_leiden_from_edges(
+            umi1=umi1,
+            umi2=umi2,
+            resolution=refinement_options.leiden_resolution,
+            max_iteration=None,
+            randomness=0.001,
+            seed=LEIDEN_RANDOM_SEED,
+        )
+        partitions_arr = leiden_result["partitions"]
+        if (
+            partitions_arr.size == 0 or np.unique(partitions_arr).size <= 1
+        ):  # No refinement happened
+            return (
+                pd.Series(dtype=int, name="count"),
+                0,
+                pd.Series(dtype=int, name="count"),
             )
-            if n_partitions <= 1:  # No refinement happened
-                return (
-                    pd.Series(dtype=int, name="count"),
-                    0,
-                    pd.Series(dtype=int, name="count"),
-                )
-            partitions = pl.read_parquet(leiden_output_path)
 
         leiden_communities = dict(
-            zip(partitions["umi"].to_list(), partitions["partition_id"].to_list())
+            zip(leiden_result["umis"].tolist(), partitions_arr.tolist())
         )
         community_serie = merge_communities_with_many_crossing_edges(
             edgelist,

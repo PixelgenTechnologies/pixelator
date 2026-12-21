@@ -6,9 +6,7 @@ Copyright © 2023 Pixelgen Technologies AB.
 from __future__ import annotations
 
 import logging
-import tempfile
 import warnings
-from pathlib import Path
 from timeit import default_timer as timer
 from typing import (
     TYPE_CHECKING,
@@ -31,7 +29,7 @@ import pandas as pd
 import polars as pl
 import scipy as sp
 from networkx.algorithms import bipartite as nx_bipartite
-from pixelator_core import run_leiden
+from pixelator_core import run_leiden_from_edges
 from scipy.sparse import csr_matrix
 
 from pixelator.common.graph.backends.protocol import (
@@ -968,35 +966,23 @@ def coarsened_pmds_layout(
     # Run Leiden community detection
     nodes = list(g.nodes)
     node_to_idx = {node: idx for idx, node in enumerate(nodes)}
-    u_indices: list[int] = []
-    v_indices: list[int] = []
-    for u, v in g.edges():
-        u_indices.append(node_to_idx[u])
-        v_indices.append(node_to_idx[v])
+    u_indices = np.empty(n_edges, dtype=np.uint64)
+    v_indices = np.empty(n_edges, dtype=np.uint64)
+    for idx, (u, v) in enumerate(g.edges()):
+        u_indices[idx] = node_to_idx[u]
+        v_indices[idx] = node_to_idx[v]
 
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir)
-        edges_path = tmp_path / "edges.parquet"
-        partitions_path = tmp_path / "partitions.parquet"
-        pl.DataFrame(
-            {
-                "umi1": pl.Series(u_indices, dtype=pl.UInt64),
-                "umi2": pl.Series(v_indices, dtype=pl.UInt64),
-            }
-        ).write_parquet(edges_path)
-        run_leiden(
-            parquet_file=str(edges_path),
-            resolution=res,
-            max_iteration=None,
-            partition=None,
-            output=str(partitions_path),
-            randomness=0.001,
-            seed=seed if seed is not None else 42,
-        )
-        partitions = pl.read_parquet(partitions_path)
+    leiden_result = run_leiden_from_edges(
+        umi1=u_indices,
+        umi2=v_indices,
+        resolution=res,
+        max_iteration=None,
+        randomness=0.001,
+        seed=seed if seed is not None else 42,
+    )
 
     membership = np.empty(n_nodes, dtype=np.int64)
-    membership[partitions["umi"].to_numpy()] = partitions["partition_id"].to_numpy()
+    membership[leiden_result["umis"]] = leiden_result["partitions"]
 
     unique_communities, node_to_community_idx = np.unique(
         membership, return_inverse=True

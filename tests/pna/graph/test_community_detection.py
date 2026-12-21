@@ -4,9 +4,11 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import polars as pl
 import pytest
 
+from pixelator.pna.graph import community_detection
 from pixelator.pna.graph.community_detection import (
     RefinementOptions,
     StagedRefinementOptions,
@@ -343,3 +345,74 @@ def test_refine_component_empty_partition(tmp_path: Path) -> None:
     assert n_removed == 0
     assert discard_sizes.empty
     assert partition_dir.exists()
+
+
+def test_refine_component_runs_in_memory_without_temp_parquet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`refine_component` calls `run_leiden_from_edges` in memory with no temp parquet files."""
+    cluster1 = _make_bipartite_clique_edges(0, 100, 10, 10)
+    cluster2 = _make_bipartite_clique_edges(1000, 1100, 10, 10)
+    bridge = [(0, 1100)]
+    partition_dir = _write_hive_partition(
+        tmp_path, "comp0", cluster1 + cluster2 + bridge, n_files=2
+    )
+
+    real_run_leiden = community_detection.run_leiden_from_edges
+    calls: list[tuple[np.dtype, np.dtype, int]] = []
+
+    def _spy_run_leiden(*, umi1, umi2, **kwargs):
+        calls.append((umi1.dtype, umi2.dtype, len(umi1)))
+        return real_run_leiden(umi1=umi1, umi2=umi2, **kwargs)
+
+    def _forbid_io(*args, **kwargs):
+        raise AssertionError("Unexpected temporary file or parquet I/O during Leiden")
+
+    monkeypatch.setattr(community_detection, "run_leiden_from_edges", _spy_run_leiden)
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", _forbid_io)
+    monkeypatch.setattr(pl.DataFrame, "write_parquet", _forbid_io)
+    monkeypatch.setattr(pl, "read_parquet", _forbid_io)
+
+    comp_sizes, n_removed, discard_sizes = refine_component(
+        component_id="comp0",
+        component_edgelists_path=tmp_path,
+        refinement_options=RefinementOptions(
+            leiden_resolution=0.5,
+            max_edges_to_remove=None,
+            max_edges_to_remove_relative=None,
+            min_component_size_to_prune=10,
+        ),
+    )
+
+    assert calls == [(np.dtype("uint64"), np.dtype("uint64"), 201)]
+    assert n_removed == 1
+    assert sorted(comp_sizes.tolist()) == [20, 20]
+    assert discard_sizes.empty
+    assert not partition_dir.exists()
+
+
+def test_refine_component_handles_high_bit_uint64_umis(tmp_path: Path) -> None:
+    """High-bit uint64 UMIs (>= 2**63) refine cleanly through in-memory Leiden."""
+    base = 1 << 63
+    cluster1 = _make_bipartite_clique_edges(base, base + 100, 10, 10)
+    cluster2 = _make_bipartite_clique_edges(base + 1000, base + 1100, 10, 10)
+    bridge = [(base, base + 1100)]
+    partition_dir = _write_hive_partition(
+        tmp_path, "comp0", cluster1 + cluster2 + bridge
+    )
+
+    comp_sizes, n_removed, discard_sizes = refine_component(
+        component_id="comp0",
+        component_edgelists_path=tmp_path,
+        refinement_options=RefinementOptions(
+            leiden_resolution=0.5,
+            max_edges_to_remove=None,
+            max_edges_to_remove_relative=None,
+            min_component_size_to_prune=10,
+        ),
+    )
+
+    assert n_removed == 1
+    assert sorted(comp_sizes.tolist()) == [20, 20]
+    assert discard_sizes.empty
+    assert not partition_dir.exists()
