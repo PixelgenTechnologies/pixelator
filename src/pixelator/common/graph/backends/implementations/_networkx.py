@@ -5,6 +5,7 @@ Copyright © 2023 Pixelgen Technologies AB.
 
 from __future__ import annotations
 
+import itertools
 import logging
 import warnings
 from timeit import default_timer as timer
@@ -964,28 +965,23 @@ def coarsened_pmds_layout(
     res = resolution * n_edges / 1000
 
     # Run Leiden community detection
-    nodes = list(g.nodes)
-    node_to_idx = {node: idx for idx, node in enumerate(nodes)}
-    u_indices = np.empty(n_edges, dtype=np.uint64)
-    v_indices = np.empty(n_edges, dtype=np.uint64)
-    for idx, (u, v) in enumerate(g.edges()):
-        u_indices[idx] = node_to_idx[u]
-        v_indices[idx] = node_to_idx[v]
-
+    edges = np.fromiter(
+        itertools.chain.from_iterable(g.edges()),
+        dtype=np.uint64,
+        count=2 * n_edges,
+    )
     leiden_result = run_leiden_from_edges(
-        umi1=u_indices,
-        umi2=v_indices,
+        umi1=edges[0::2],
+        umi2=edges[1::2],
         resolution=res,
         max_iteration=None,
         randomness=0.001,
         seed=seed if seed is not None else 42,
     )
 
-    membership = np.empty(n_nodes, dtype=np.int64)
-    membership[leiden_result["umis"]] = leiden_result["partitions"]
-
+    nodes = leiden_result["umis"].tolist()
     unique_communities, node_to_community_idx = np.unique(
-        membership, return_inverse=True
+        leiden_result["partitions"], return_inverse=True
     )
     n_communities = len(unique_communities)
 
