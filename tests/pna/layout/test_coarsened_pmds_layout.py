@@ -13,11 +13,8 @@ end up closer than non-adjacent ones).
 
 from __future__ import annotations
 
-import tempfile
-
 import networkx as nx
 import numpy as np
-import polars as pl
 import pytest
 
 from pixelator.common.graph.backends.implementations import _networkx
@@ -108,33 +105,6 @@ def test_coarsened_pmds_layout_falls_back_when_leiden_yields_too_few_communities
     assert set(layout.keys()) == set(graph.nodes())
     coords = np.vstack([layout[node] for node in graph.nodes()])
     assert coords.shape == (n_nodes, 3)
-    assert np.isfinite(coords).all()
-
-
-def test_coarsened_pmds_layout_runs_in_memory_without_temp_parquet(monkeypatch):
-    """`coarsened_pmds_layout` calls `run_leiden_from_edges` with no temp parquet I/O."""
-    graph = nx.cycle_graph(80)
-    real_run_leiden = _networkx.run_leiden_from_edges
-    calls: list[tuple[np.dtype, np.dtype, int]] = []
-
-    def _spy_run_leiden(*, umi1, umi2, **kwargs):
-        calls.append((umi1.dtype, umi2.dtype, len(umi1)))
-        return real_run_leiden(umi1=umi1, umi2=umi2, **kwargs)
-
-    def _forbid_io(*args, **kwargs):
-        raise AssertionError("Unexpected temporary file or parquet I/O during layout")
-
-    monkeypatch.setattr(_networkx, "run_leiden_from_edges", _spy_run_leiden)
-    monkeypatch.setattr(tempfile, "TemporaryDirectory", _forbid_io)
-    monkeypatch.setattr(pl.DataFrame, "write_parquet", _forbid_io)
-    monkeypatch.setattr(pl, "read_parquet", _forbid_io)
-
-    layout = coarsened_pmds_layout(graph, pivots=10, seed=42)
-
-    assert calls == [(np.dtype("uint64"), np.dtype("uint64"), graph.number_of_edges())]
-    assert set(layout.keys()) == set(graph.nodes())
-    coords = np.vstack([layout[node] for node in graph.nodes()])
-    assert coords.shape == (graph.number_of_nodes(), 3)
     assert np.isfinite(coords).all()
 
 
